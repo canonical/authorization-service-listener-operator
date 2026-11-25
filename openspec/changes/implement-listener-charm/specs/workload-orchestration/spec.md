@@ -7,7 +7,7 @@ This capability governs the full lifecycle of the `authorization-service-listene
 ## ADDED Requirements
 
 ### Requirement: Pebble service runs the listen entrypoint in standalone mode with HTTP /healthz readiness check
-The Pebble layer for the listener component MUST define the service command as `/usr/bin/app listen` with `LISTENER_MODE=standalone` and `LISTENER_FEDERATED_SERVICES_STRATEGY=fs` in the environment. Because the listener exposes an HTTP health server on port 8070 (`GET /healthz`), the Pebble layer SHALL be rendered with `include_checks=True` and `check_url="http://localhost:8070/healthz"` (the default in `PebbleService.render_pebble_layer`), configuring an HTTP check named `ready` and setting `on-check-failure: {"ready": "restart"}`.
+The Pebble layer for the listener component MUST define the service command as `/usr/bin/app listen` with `LISTENER_MODE=standalone` and `LISTENER_FEDERATED_SERVICES_STRATEGY=fs` in the environment. Because the listener exposes an HTTP health server on port 8070 (`GET /healthz`), the Pebble layer SHALL be rendered with `include_checks=True` and `check_url="http://localhost:8070/healthz"`, configuring an HTTP check named `ready` and setting `on-check-failure: {"ready": "restart"}`.
 
 #### Scenario: Pebble layer contains the listen command, standalone mode env vars, and healthz check
 - **WHEN** `PebbleService.render_pebble_layer` is called with `_charm_config`, `{"LISTENER_MODE": "standalone", "LISTENER_FEDERATED_SERVICES_STRATEGY": "fs"}`, `_database_config`, and `_sts`
@@ -73,6 +73,7 @@ The listener charm SHALL check workload execution state in `_get_workload_status
 ### Requirement: Deterministic Priority Status Evaluation in `_on_collect_status`
 The charm SHALL evaluate unit status in a strict, deterministic priority order during `_on_collect_status`:
 
+#### Notes
 1. **Configuration Status (`_get_config_status`)**:
    - If charm configuration has errors (invalid `log_level` or unsupported `ingestion_mode`): `BlockedStatus`
 2. **Prerequisite Status (`_get_prerequisite_status`)**:

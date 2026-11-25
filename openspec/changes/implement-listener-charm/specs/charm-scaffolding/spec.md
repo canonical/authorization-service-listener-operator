@@ -44,6 +44,7 @@ The `charmcraft.yaml` file SHALL declare a single workload container named `list
 ### Requirement: Juju Relation Endpoints Definition
 The `charmcraft.yaml` file SHALL explicitly define all integration relation endpoints:
 
+#### Notes
 | Endpoint | Role | Interface | Optional | Description |
 |---|---|---|---|---|
 | `authorization-service-info` | requires | `authorization_service_info` | `false` | Server relation providing DB credentials & migration status |

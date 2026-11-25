@@ -9,7 +9,7 @@ This capability governs the integration with Apache Kafka via the `kafka` relati
 ## ADDED Requirements
 
 ### Requirement: Optional Kafka Integration via data_interfaces v1
-The listener charm SHALL declare the `kafka` relation endpoint (`interface: kafka_client`) with `optional: true` in `charmcraft.yaml` and integrate with Apache Kafka cluster relation endpoints utilizing `KafkaRelationHandler` from `authorization_service_operator_shared.kafka` (`data_platform_libs.v1.data_interfaces.ResourceRequirerEventHandler` with `KafkaRequestModel` and `KafkaResponseModel`), requesting default topic `permissions.authorization_service`, producer and consumer roles (`extra_user_roles="producer,consumer"`), and consumer group prefix `authorization-service`.
+The listener charm SHALL declare the optional `kafka` relation endpoint (`interface: kafka_client`, `optional: true`) in `charmcraft.yaml` and integrate with Apache Kafka via `KafkaRelationHandler` (`ResourceRequirerEventHandler` with `KafkaRequestModel` and `KafkaResponseModel`), requesting default topic `permissions.authorization_service`, `extra_user_roles="producer,consumer"`, and consumer group prefix `authorization-service`.
 
 #### Scenario: Kafka request model is published
 - **WHEN** the `kafka` relation is created
@@ -45,6 +45,7 @@ Because the `kafka` relation is optional (`optional: true`), the charm SHALL NOT
 ### Requirement: Kafka Environment Mapping
 When the `kafka` relation is joined and ready, the listener charm SHALL translate Kafka relation data into environment variables via `KafkaRelationHandler`:
 
+#### Notes
 | Env var | Source field | Description |
 |---|---|---|
 | `KAFKA_ENABLED` | `"true"` | Boolean flag enabling Kafka listener consumer |

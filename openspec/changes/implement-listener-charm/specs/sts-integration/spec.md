@@ -28,6 +28,7 @@ When `ingestion_mode` is set to `"standalone"`, the `sts-info` relation SHALL be
 ### Requirement: STS Environment Mapping and Readiness Gate
 When `ingestion_mode` is `"standalone"`, the listener charm SHALL gate workload planning until `STSRelationHandler.is_ready()` returns `True`, and SHALL translate the `sts-info` relation databag into workload environment variables:
 
+#### Notes
 | Env var | Source field (`StsInfoData`) | Description |
 |---|---|---|
 | `EXTAUTHZ_JWK_SET_URL` | `jwks_url` | JWKS URL used by the standalone gRPC ingestion server to verify Bearer JWTs |
