@@ -1,11 +1,10 @@
+# charm-scaffolding Specification
+
 ## Purpose
 
 This capability governs the project's structural layout, package metadata, container orchestration resource definitions, and Juju interface endpoints required to successfully build and deploy the `authorization-service-listener-operator` charm using Charmcraft 3.x.
 
----
-
-## ADDED Requirements
-
+## Requirements
 ### Requirement: PEP 621 Python Packaging
 The charm project SHALL utilize a PEP 621-compliant `pyproject.toml` declaration, specifying metadata, build backends, and package dependencies.
 - It MUST list `ops >= 3.0.0` and the shared operator library `authorization-service-operator-shared`.
@@ -44,6 +43,7 @@ The `charmcraft.yaml` file SHALL declare a single workload container named `list
 ### Requirement: Juju Relation Endpoints Definition
 The `charmcraft.yaml` file SHALL explicitly define all integration relation endpoints:
 
+#### Notes
 | Endpoint | Role | Interface | Optional | Description |
 |---|---|---|---|---|
 | `authorization-service-info` | requires | `authorization_service_info` | `false` | Server relation providing DB credentials & migration status |
@@ -57,3 +57,4 @@ The `charmcraft.yaml` file SHALL explicitly define all integration relation endp
 #### Scenario: Metadata defines relations
 - **WHEN** Juju inspects the charm's compiled metadata
 - **THEN** it registers `authorization-service-info` and `sts-info` as required relations, and `kafka`, `logging`, `tracing`, `metrics-endpoint`, and `grafana-dashboard` as optional endpoints
+

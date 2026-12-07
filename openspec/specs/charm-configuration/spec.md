@@ -1,14 +1,14 @@
+# charm-configuration Specification
+
 ## Purpose
 
 This capability governs how the listener charm validates and applies operator-supplied configuration. It ensures that all charm config options (`ingestion_mode`, `log_level`, proxy settings) are properly validated before reaching the workload, provides meaningful `BlockedStatus` feedback when values are invalid, and maps config values to the workload's environment variables. It also covers resource requirements (`cpu`, `memory`) applied to the Kubernetes container via `KubernetesComputeResourcesPatch`.
 
----
-
-## ADDED Requirements
-
+## Requirements
 ### Requirement: ingestion_mode config is validated and mapped to LISTENER_MODE
 The charm SHALL define an `ingestion_mode` configuration option in `charmcraft.yaml` with default value `"standalone"`. Currently, the charm SHALL validate `ingestion_mode` against `VALID_INGESTION_MODES = frozenset({"standalone"})` and inject `LISTENER_MODE=<ingestion_mode>` and `LISTENER_FEDERATED_SERVICES_STRATEGY=fs` into the Pebble layer environment. Invalid or unsupported values SHALL result in `BlockedStatus`.
 
+#### Notes
 > **Note**: In future iterations, `ingestion_mode` will be extended to support additional operating modes introduced in upstream `authorization-service` PR #117 (such as `"platform"` mode, which requires the `kafka` integration, and `"hybrid"` mode).
 
 #### Scenario: Valid standalone ingestion_mode is accepted by default
@@ -47,6 +47,7 @@ The charm SHALL use defaults defined in `charmcraft.yaml` when the operator has 
 ### Requirement: All charm config options are mapped to workload environment variables
 `CharmConfig` from the shared library and the charm's listener configuration SHALL produce the environment variables derived from charm config. Static values are handled by `DEFAULT_CONTAINER_ENV` and SHALL NOT appear in `CharmConfig.to_env_vars()`.
 
+#### Notes
 The following config options SHALL be mapped:
 
 | Config key           | Env var                                    | Notes                                            |
@@ -69,6 +70,7 @@ Additionally, the charm SHALL inject `LISTENER_FEDERATED_SERVICES_STRATEGY=fs` i
 ### Requirement: CPU and memory resource requirements are applied to the container
 The charm SHALL accept `cpu` and `memory` config options and apply them to the Kubernetes container resources via `KubernetesComputeResourcesPatch` (from `charms.observability_libs.v0.kubernetes_compute_resources_patch`). These values SHALL NOT be injected as environment variables.
 
+#### Notes
 - `cpu` (type: string, optional) — Kubernetes CPU resource value, e.g. `"500m"` or `"2"`.
 - `memory` (type: string, optional) — Kubernetes memory resource value, e.g. `"256Mi"` or `"1Gi"`.
 
@@ -87,3 +89,4 @@ When either `cpu` or `memory` is unset (empty string), default requests (`cpu="1
 #### Scenario: Resource patch failure sets BlockedStatus
 - **WHEN** `KubernetesComputeResourcesPatch` reports a failed patch status
 - **THEN** `_on_collect_status` reports the non-active patch status
+
