@@ -1,11 +1,10 @@
+# charm-configuration Specification
+
 ## Purpose
 
 This capability governs how the listener charm validates and applies operator-supplied configuration. It ensures that all charm config options (`ingestion_mode`, `log_level`, proxy settings) are properly validated before reaching the workload, provides meaningful `BlockedStatus` feedback when values are invalid, and maps config values to the workload's environment variables. It also covers resource requirements (`cpu`, `memory`) applied to the Kubernetes container via `KubernetesComputeResourcesPatch`.
 
----
-
-## ADDED Requirements
-
+## Requirements
 ### Requirement: ingestion_mode config is validated and mapped to LISTENER_MODE
 The charm SHALL define an `ingestion_mode` configuration option in `charmcraft.yaml` with default value `"standalone"`. Currently, the charm SHALL validate `ingestion_mode` against `VALID_INGESTION_MODES = frozenset({"standalone"})` and inject `LISTENER_MODE=<ingestion_mode>` and `LISTENER_FEDERATED_SERVICES_STRATEGY=fs` into the Pebble layer environment. Invalid or unsupported values SHALL result in `BlockedStatus`.
 
@@ -90,3 +89,4 @@ When either `cpu` or `memory` is unset (empty string), default requests (`cpu="1
 #### Scenario: Resource patch failure sets BlockedStatus
 - **WHEN** `KubernetesComputeResourcesPatch` reports a failed patch status
 - **THEN** `_on_collect_status` reports the non-active patch status
+

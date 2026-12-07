@@ -1,11 +1,10 @@
+# authorization-service-info-integration Specification
+
 ## Purpose
 
 This capability governs the integration with the `authorization-service-operator` (server charm) via the `authorization-service-info` relation. It ensures the listener workload receives database connection parameters and Juju secret credentials, verifies that schema migrations have been performed on the server side, and stops the service when the relation is removed.
 
----
-
-## ADDED Requirements
-
+## Requirements
 ### Requirement: Authorization Service Info Integration via Shared Library
 The listener charm SHALL integrate with the server charm via `AuthorizationServiceInfoRequirer` from `authorization-service-operator-shared`.
 
@@ -74,3 +73,4 @@ The charm SHALL stop the service and report `BlockedStatus` when the `authorizat
 - **WHEN** `authorization_service_info_broken` fires
 - **THEN** `PebbleService.stop()` is called
 - **AND** `_on_collect_status` reports `BlockedStatus("Missing required relation: authorization-service-info")`
+

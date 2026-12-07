@@ -1,11 +1,10 @@
+# workload-orchestration Specification
+
 ## Purpose
 
 This capability governs the full lifecycle of the `authorization-service-listener` Pebble workload — from initial startup through configuration changes, upgrades, and status collection. It covers the Pebble layer definition (entrypoint, standalone mode environment, HTTP `/healthz` readiness check), container port exposure, workload version reporting, database schema status verification, and decoupled deterministic status evaluation.
 
----
-
-## ADDED Requirements
-
+## Requirements
 ### Requirement: Pebble service runs the listen entrypoint in standalone mode with HTTP /healthz readiness check
 The Pebble layer for the listener component MUST define the service command as `/usr/bin/app listen` with `LISTENER_MODE=standalone` and `LISTENER_FEDERATED_SERVICES_STRATEGY=fs` in the environment. Because the listener exposes an HTTP health server on port 8070 (`GET /healthz`), the Pebble layer SHALL be rendered with `include_checks=True` and `check_url="http://localhost:8070/healthz"`, configuring an HTTP check named `ready` and setting `on-check-failure: {"ready": "restart"}`.
 
@@ -96,3 +95,4 @@ The charm SHALL evaluate unit status in a strict, deterministic priority order d
 #### Scenario: All prerequisites satisfied in standalone mode without Kafka
 - **WHEN** `ingestion_mode` is `"standalone"`, `authorization-service-info` and `sts-info` relations are ready, migrations are completed, and the workload is running and healthy (with no `kafka` relation present)
 - **THEN** `_on_collect_status` reports `ActiveStatus()`
+

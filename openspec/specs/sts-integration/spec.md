@@ -1,11 +1,10 @@
+# sts-integration Specification
+
 ## Purpose
 
 This capability governs the integration with the Secure Token Service (STS) via the `sts-info` relation when the listener operates in `standalone` ingestion mode. It ensures the listener workload receives `EXTAUTHZ_JWK_SET_URL` (along with `STS_ADDRESS` and `STS_USE_TLS`) to verify Bearer JWTs on incoming `PermissionIngestionService/IngestPermissionUpdate` gRPC calls, gates startup when the relation is missing or not ready, and stops the workload when the relation is removed.
 
----
-
-## ADDED Requirements
-
+## Requirements
 ### Requirement: STS Info Integration via Shared Library
 The listener charm SHALL integrate with `secure-token-service-operator` via `STSRelationHandler` from `authorization_service_operator_shared.sts` (`charms.secure_token_service.v0.sts_info.StsInfoRequirer`, interface: `sts_info`) on endpoint `sts-info`.
 
@@ -54,3 +53,4 @@ When `ingestion_mode` is `"standalone"`, the charm SHALL stop the Pebble service
 - **WHEN** `sts_info_relation_broken` fires while `ingestion_mode` is `"standalone"`
 - **THEN** `PebbleService.stop()` is called to halt the listener service
 - **AND** `_on_collect_status` reports `BlockedStatus("Missing required relation: sts-info")`
+

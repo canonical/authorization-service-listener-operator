@@ -1,13 +1,12 @@
+# kafka-integration Specification
+
 ## Purpose
 
 This capability governs the integration with Apache Kafka via the `kafka` relation. The `kafka` relation is optional (`optional: true` in `charmcraft.yaml`) so that a missing `kafka` relation does NOT block the charm when operating in `standalone` mode. When the `kafka` relation is joined, `KafkaRelationHandler` requests `producer,consumer` extra user roles and consumer group prefix `authorization-service` on `permissions.authorization_service`, waits for broker endpoints, and propagates connection endpoints and TLS settings into the Pebble environment.
 
 > **Note on Future Platform Ingestion Mode**: Upstream `authorization-service` PR #117 supports `platform` (Kafka), `standalone` (gRPC), and `hybrid` (Kafka + gRPC) operating modes via `LISTENER_MODE`. When `platform` ingestion mode is introduced in a future charm iteration via the `ingestion_mode` configuration option, the `kafka` relation will be mandatory when `ingestion_mode=platform`.
 
----
-
-## ADDED Requirements
-
+## Requirements
 ### Requirement: Optional Kafka Integration via data_interfaces v1
 The listener charm SHALL declare the optional `kafka` relation endpoint (`interface: kafka_client`, `optional: true`) in `charmcraft.yaml` and integrate with Apache Kafka via `KafkaRelationHandler` (`ResourceRequirerEventHandler` with `KafkaRequestModel` and `KafkaResponseModel`), requesting default topic `permissions.authorization_service`, `extra_user_roles="producer,consumer"`, and consumer group prefix `authorization-service`.
 
@@ -74,3 +73,4 @@ When the optional `kafka` relation is removed, the charm SHALL re-plan the Pebbl
 - **WHEN** the `relation_broken` event fires for the `kafka` relation
 - **THEN** `_on_holistic_handler()` re-plans the Pebble layer without `KAFKA_*` environment variables
 - **AND** `_on_collect_status` continues to report `ActiveStatus()` when standalone prerequisites are satisfied
+

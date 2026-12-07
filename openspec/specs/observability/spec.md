@@ -1,11 +1,10 @@
+# observability Specification
+
 ## Purpose
 
 This capability governs how the Authorization Service Listener integrates with the Canonical Observability Stack (COS) and Kubernetes compute resource management. It covers Prometheus metrics scraping, log forwarding to Loki, Grafana dashboard publishing, distributed tracing via Tempo, and Kubernetes resource patching.
 
----
-
-## ADDED Requirements
-
+## Requirements
 ### Requirement: Charm exposes Prometheus scraping metrics via metrics-endpoint relation
 The charm SHALL provide a `metrics-endpoint` relation (interface: `prometheus_scrape`, requirer: `prometheus-k8s`) utilizing `MetricsRelationHandler` from `authorization-service-operator-shared`.
 
@@ -68,3 +67,4 @@ The charm SHALL instantiate `KubernetesComputeResourcesPatch` to manage containe
 #### Scenario: Compute resource patch fails
 - **WHEN** resource limits cannot be applied by K8s
 - **THEN** `_on_collect_status` reflects the non-active patch status
+
