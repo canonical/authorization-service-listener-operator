@@ -14,6 +14,7 @@ from pytest_mock import MockerFixture
 from charm import AuthorizationServiceListenerCharm
 from constants import (
     AUTHORIZATION_SERVICE_INFO_INTEGRATION_NAME,
+    AUTHORIZATION_SERVICE_PUBLIC_INFO_INTEGRATION_NAME,
     CONTAINER_NAME,
     KAFKA_INTEGRATION_NAME,
     STS_INFO_INTEGRATION_NAME,
@@ -131,6 +132,16 @@ def authz_info_relation() -> testing.Relation:
             "db_user": "authz_user",
             "db_secret_id": "secret:123",
         },
+    )
+
+
+@pytest.fixture
+def authz_public_info_relation() -> testing.Relation:
+    """Provide a matching authorization-service-public-info relation."""
+    return testing.Relation(
+        endpoint=AUTHORIZATION_SERVICE_PUBLIC_INFO_INTEGRATION_NAME,
+        interface="authorization_service_public_info",
+        remote_app_name="tenant-service",
     )
 
 
