@@ -7,6 +7,7 @@ CONTAINER_NAME = "listener"
 OTEL_SERVICE_NAME = "authorization-service-listener"
 
 AUTHORIZATION_SERVICE_INFO_INTEGRATION_NAME = "authorization-service-info"
+AUTHORIZATION_SERVICE_PUBLIC_INFO_INTEGRATION_NAME = "authorization-service-public-info"
 KAFKA_INTEGRATION_NAME = "kafka"
 STS_INFO_INTEGRATION_NAME = "sts-info"
 METRICS_INTEGRATION_NAME = "metrics-endpoint"

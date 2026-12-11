@@ -72,6 +72,7 @@ description = "Canonical Authorization Service Listener Operator"
 requires-python = ">=3.10"
 dependencies = [
     "authorization-service-operator-shared @ git+https://github.com/canonical/authorization-service-operator-shared.git@main",
+    "authorization-service-public-info @ git+https://github.com/canonical/authorization-service-operator@6347ee5ef43c2a61a59121fdf18875739bb586da#subdirectory=interfaces/authorization_service_public_info",
     "cosl~=1.9.1",
     "lightkube~=0.21.0",
     "lightkube-models~=1.35.0.8",

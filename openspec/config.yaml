@@ -1,20 +1,14 @@
 schema: spec-driven
 
-# Project context (optional)
-# This is shown to AI when creating artifacts.
-# Add your tech stack, conventions, style guides, domain knowledge, etc.
-# Example:
-#   context: |
-#     Tech stack: TypeScript, React, Node.js
-#     We use conventional commits
-#     Domain: e-commerce platform
+context: |
+  This is a Kubernetes-native Charmed Operator (authorization-service-listener-operator) written in Python 3.10+ using the Ops SDK.
+  It manages the Canonical Authorization Service Listener workload (`/usr/bin/app listen`), handling permission-update event ingestion and state synchronization in PostgreSQL.
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always include a "Non-goals" section
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+  Tech stack: Python Ops SDK, Pebble sidecar container manager, Juju 3.x Secrets, Terraform.
+  Workload specifications: Exposes gRPC on port 9091 (for `PermissionIngestionService/IngestPermissionUpdate` in standalone mode) and HTTP on port 8070 (for `/healthz` readiness checks).
+
+  Code conventions & Architectural constraints:
+  - File headers: Copyright 2026 Canonical Ltd. / See LICENSE file for licensing details.
+  - Centralized Reconciliation: Uses `_on_holistic_handler` across lifecycle and relation events.
+  - Status Management: Uses `_on_collect_status` (`ops.CollectStatusEvent`) to evaluate and report unit status deterministically.
+  - Container Execution: Workload configuration is rendered into the Pebble layer via `PebbleService.render_pebble_layer`.

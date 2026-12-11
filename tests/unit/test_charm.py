@@ -606,3 +606,87 @@ def test_kafka_relation_broken_removes_kafka_env_vars_and_stays_active(
 
     status_state = ctx.run(ctx.on.collect_unit_status(), broken_state)
     assert status_state.unit_status == ActiveStatus()
+
+
+def test_public_info_relation_created_publishes_urls_when_ready(
+    ctx: testing.Context,
+    authz_info_relation: testing.Relation,
+    sts_relation: testing.Relation,
+    authz_public_info_relation: testing.Relation,
+) -> None:
+    """Test leader unit publishes cluster-local service_url and grpc_url on relation_created."""
+    state = create_state(
+        leader=True,
+        relations=[authz_info_relation, sts_relation, authz_public_info_relation],
+    )
+    out = ctx.run(ctx.on.relation_created(authz_public_info_relation), state)
+
+    rel_out = out.get_relation(authz_public_info_relation.id)
+    assert rel_out.local_app_data == {
+        "service_url": f"http://authorization-service-listener.testing.svc.cluster.local:{HTTP_PORT}",
+        "grpc_url": f"authorization-service-listener.testing.svc.cluster.local:{GRPC_PORT}",
+    }
+
+
+def test_public_info_not_published_when_prerequisites_unready(
+    ctx: testing.Context,
+    sts_relation: testing.Relation,
+    authz_public_info_relation: testing.Relation,
+) -> None:
+    """Test public-info databag is not populated before workload prerequisites are ready."""
+    state = create_state(
+        leader=True,
+        relations=[sts_relation, authz_public_info_relation],
+    )
+    out = ctx.run(ctx.on.relation_created(authz_public_info_relation), state)
+
+    rel_out = out.get_relation(authz_public_info_relation.id)
+    assert rel_out.local_app_data == {}
+
+
+def test_public_info_published_when_prerequisites_become_ready_later(
+    ctx: testing.Context,
+    authz_info_relation: testing.Relation,
+    sts_relation: testing.Relation,
+    authz_public_info_relation: testing.Relation,
+) -> None:
+    """Test public-info URLs are published once prerequisites become ready on an existing relation."""
+    unready_state = create_state(
+        leader=True,
+        relations=[sts_relation, authz_public_info_relation],
+    )
+    out_unready = ctx.run(ctx.on.relation_created(authz_public_info_relation), unready_state)
+    assert out_unready.get_relation(authz_public_info_relation.id).local_app_data == {}
+
+    ready_state = create_state(
+        leader=True,
+        relations=[
+            authz_info_relation,
+            sts_relation,
+            out_unready.get_relation(authz_public_info_relation.id),
+        ],
+    )
+    out_ready = ctx.run(ctx.on.relation_changed(authz_info_relation), ready_state)
+
+    rel_out = out_ready.get_relation(authz_public_info_relation.id)
+    assert rel_out.local_app_data == {
+        "service_url": f"http://authorization-service-listener.testing.svc.cluster.local:{HTTP_PORT}",
+        "grpc_url": f"authorization-service-listener.testing.svc.cluster.local:{GRPC_PORT}",
+    }
+
+
+def test_public_info_not_published_by_non_leader(
+    ctx: testing.Context,
+    authz_info_relation: testing.Relation,
+    sts_relation: testing.Relation,
+    authz_public_info_relation: testing.Relation,
+) -> None:
+    """Test non-leader unit does not write to authorization-service-public-info databag."""
+    state = create_state(
+        leader=False,
+        relations=[authz_info_relation, sts_relation, authz_public_info_relation],
+    )
+    out = ctx.run(ctx.on.relation_created(authz_public_info_relation), state)
+
+    rel_out = out.get_relation(authz_public_info_relation.id)
+    assert rel_out.local_app_data == {}
