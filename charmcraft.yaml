@@ -45,6 +45,11 @@ requires:
     optional: true
 
 provides:
+  authorization-service-public-info:
+    interface: authorization_service_public_info
+    optional: true
+    description: |
+      Provides the authorization-service-listener HTTP and gRPC URLs to a related application.
   metrics-endpoint:
     interface: prometheus_scrape
     optional: true

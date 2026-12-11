@@ -10,7 +10,11 @@ from functools import cached_property
 import ops
 from authorization_service_operator_shared.cli import CommandLine
 from authorization_service_operator_shared.configs import CharmConfig
-from authorization_service_operator_shared.constants import PEBBLE_SERVICE_NAME
+from authorization_service_operator_shared.constants import (
+    GRPC_PORT,
+    HTTP_PORT,
+    PEBBLE_SERVICE_NAME,
+)
 from authorization_service_operator_shared.database import DatabaseConfig
 from authorization_service_operator_shared.exceptions import WorkloadError
 from authorization_service_operator_shared.info import AuthorizationServiceInfoRequirer
@@ -23,6 +27,7 @@ from authorization_service_operator_shared.observability import (
 from authorization_service_operator_shared.services import PebbleService, WorkloadService
 from authorization_service_operator_shared.sts import STSRelationHandler
 from authorization_service_operator_shared.utils import container_connectivity
+from authorization_service_public_info import AuthorizationServicePublicInfoProvider
 from charms.loki_k8s.v1.loki_push_api import LogForwarder
 from charms.observability_libs.v0.kubernetes_compute_resources_patch import (
     KubernetesComputeResourcesPatch,
@@ -34,6 +39,7 @@ from ops.pebble import Layer
 
 from constants import (
     AUTHORIZATION_SERVICE_INFO_INTEGRATION_NAME,
+    AUTHORIZATION_SERVICE_PUBLIC_INFO_INTEGRATION_NAME,
     CONTAINER_NAME,
     GRAFANA_INTEGRATION_NAME,
     KAFKA_INTEGRATION_NAME,
@@ -84,6 +90,10 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
             self,
             relation_name=AUTHORIZATION_SERVICE_INFO_INTEGRATION_NAME,
         )
+        self.authz_public_info_provider = AuthorizationServicePublicInfoProvider(
+            self,
+            relation_name=AUTHORIZATION_SERVICE_PUBLIC_INFO_INTEGRATION_NAME,
+        )
         self._sts = STSRelationHandler(
             self,
             relation_name=STS_INFO_INTEGRATION_NAME,
@@ -121,6 +131,11 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
         self.framework.observe(
             self.authz_info.on.authorization_service_info_broken,
             self._on_info_relation_broken,
+        )
+
+        self.framework.observe(
+            self.authz_public_info_provider.on.ready,
+            self._on_holistic_handler,
         )
 
         self.framework.observe(
@@ -195,6 +210,26 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
     def _is_kafka_ready(self) -> bool:
         """True if Kafka bootstrap server details are available."""
         return self._kafka_handler.is_ready()
+
+    @property
+    def _grpc_url(self) -> str:
+        """The gRPC address (host:port) for the authorization-service-listener."""
+        return f"{self.app.name}.{self.model.name}.svc.cluster.local:{GRPC_PORT}"
+
+    @property
+    def _service_url(self) -> str:
+        """The HTTP service URL for the authorization-service-listener."""
+        return f"http://{self.app.name}.{self.model.name}.svc.cluster.local:{HTTP_PORT}"
+
+    def _publish_public_info(self) -> None:
+        """Publish the HTTP and gRPC service URLs to public-info requirers."""
+        if not self.unit.is_leader():
+            return
+
+        self.authz_public_info_provider.update_relations_app_data(
+            service_url=self._service_url,
+            grpc_url=self._grpc_url,
+        )
 
     @property
     def _pebble_layer(self) -> Layer:
@@ -281,6 +316,7 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
             return
 
         self._pebble_service.plan(self._pebble_layer)
+        self._publish_public_info()
 
     def _on_info_relation_broken(self, _event: ops.EventBase) -> None:
         """Handle authorization-service-info relation broken — stop listener workload."""

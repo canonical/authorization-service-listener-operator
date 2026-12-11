@@ -31,6 +31,7 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "authorization-service-operator-shared" },
+    { name = "authorization-service-public-info" },
     { name = "cosl" },
     { name = "lightkube" },
     { name = "lightkube-models" },
@@ -80,6 +81,7 @@ unit = [
 [package.metadata]
 requires-dist = [
     { name = "authorization-service-operator-shared", git = "https://github.com/canonical/authorization-service-operator-shared.git?branch=main" },
+    { name = "authorization-service-public-info", git = "https://github.com/canonical/authorization-service-operator?subdirectory=interfaces%2Fauthorization_service_public_info&rev=6347ee5ef43c2a61a59121fdf18875739bb586da" },
     { name = "cosl", specifier = "~=1.9.1" },
     { name = "lightkube", specifier = "~=0.21.0" },
     { name = "lightkube-models", specifier = "~=1.35.0.8" },
@@ -132,6 +134,15 @@ version = "0.1.0"
 source = { git = "https://github.com/canonical/authorization-service-operator-shared.git?branch=main#a4618785ecf47ae611f9865830c16ea518ef7f0a" }
 dependencies = [
     { name = "charmlibs-interfaces-istio-ingress-route" },
+    { name = "ops" },
+    { name = "pydantic" },
+]
+
+[[package]]
+name = "authorization-service-public-info"
+version = "0.1.0"
+source = { git = "https://github.com/canonical/authorization-service-operator?subdirectory=interfaces%2Fauthorization_service_public_info&rev=6347ee5ef43c2a61a59121fdf18875739bb586da#6347ee5ef43c2a61a59121fdf18875739bb586da" }
+dependencies = [
     { name = "ops" },
     { name = "pydantic" },
 ]
