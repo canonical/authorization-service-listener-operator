@@ -9,8 +9,9 @@ output "application" {
 output "provides" {
   description = "Map of provides endpoint names"
   value = {
-    grafana-dashboard = "grafana-dashboard"
-    metrics-endpoint  = "metrics-endpoint"
+    authorization-service-public-info = "authorization-service-public-info"
+    grafana-dashboard                 = "grafana-dashboard"
+    metrics-endpoint                  = "metrics-endpoint"
   }
 }
 
