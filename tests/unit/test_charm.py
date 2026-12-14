@@ -15,11 +15,12 @@ from authorization_service_operator_shared.constants import (
 )
 from authorization_service_operator_shared.exceptions import WorkloadError
 from authorization_service_operator_shared.services import PebbleService
-from conftest import CONTAINER_NAME, create_state
+from conftest import APP_NAME, CONTAINER_NAME, MODEL_NAME, create_state
 from ops import ActiveStatus, BlockedStatus, WaitingStatus, pebble, testing
 from pytest_mock import MockerFixture
 
 from constants import (
+    AUTHORIZATION_SERVICE_LISTENER_INFO_INTEGRATION_NAME,
     CERTIFICATE_TRANSFER_INTEGRATION_NAME,
     CHARM_CERTIFICATES_FILE,
     KAFKA_INTEGRATION_NAME,
@@ -995,3 +996,177 @@ def test_receive_ca_cert_removed_deletes_file_and_restarts_service(
     container = out.get_container(CONTAINER_NAME)
     fs = container.get_filesystem(ctx)
     assert not (fs / str(CHARM_CERTIFICATES_FILE).lstrip("/")).exists()
+
+
+def test_listener_info_published_when_ready(
+    ctx: testing.Context,
+    authz_info_relation: testing.Relation,
+    oauth_relation: testing.Relation,
+    listener_info_relation: testing.Relation,
+) -> None:
+    """Test leader publishes cluster-local grpc_url when all prerequisites are ready."""
+    state = create_state(relations=[authz_info_relation, oauth_relation, listener_info_relation])
+    out = ctx.run(ctx.on.relation_created(listener_info_relation), state)
+
+    rel = out.get_relation(listener_info_relation.id)
+    assert rel.local_app_data == {"grpc_url": f"{APP_NAME}.{MODEL_NAME}.svc:{GRPC_PORT}"}
+
+
+def test_listener_info_not_published_when_prerequisites_unready(
+    ctx: testing.Context,
+    authz_info_relation: testing.Relation,
+    listener_info_relation: testing.Relation,
+) -> None:
+    """Test listener-info databag stays empty when oauth prerequisite is missing."""
+    state = create_state(relations=[authz_info_relation, listener_info_relation])
+    out = ctx.run(ctx.on.relation_created(listener_info_relation), state)
+
+    rel = out.get_relation(listener_info_relation.id)
+    assert rel.local_app_data == {}
+
+
+def test_listener_info_published_when_prerequisites_become_ready_later(
+    ctx: testing.Context,
+    authz_info_relation: testing.Relation,
+    oauth_relation: testing.Relation,
+    listener_info_relation: testing.Relation,
+) -> None:
+    """Test grpc_url is published once prerequisites become ready on an existing relation."""
+    empty_oauth = testing.Relation(
+        endpoint=OAUTH_INTEGRATION_NAME,
+        interface="oauth",
+        remote_app_name="hydra",
+        remote_app_data={},
+    )
+    initial_state = create_state(
+        relations=[authz_info_relation, empty_oauth, listener_info_relation]
+    )
+    out_unready = ctx.run(ctx.on.relation_created(listener_info_relation), initial_state)
+    assert out_unready.get_relation(listener_info_relation.id).local_app_data == {}
+
+    ready_oauth = testing.Relation(
+        id=empty_oauth.id,
+        endpoint=OAUTH_INTEGRATION_NAME,
+        interface="oauth",
+        remote_app_name="hydra",
+        remote_app_data=oauth_relation.remote_app_data,
+    )
+    ready_state = create_state(
+        relations=[
+            authz_info_relation,
+            ready_oauth,
+            out_unready.get_relation(listener_info_relation.id),
+        ]
+    )
+    out_ready = ctx.run(ctx.on.relation_changed(ready_oauth), ready_state)
+
+    rel = out_ready.get_relation(listener_info_relation.id)
+    assert rel.local_app_data == {"grpc_url": f"{APP_NAME}.{MODEL_NAME}.svc:{GRPC_PORT}"}
+
+
+def test_listener_info_published_on_leader_elected(
+    ctx: testing.Context,
+    authz_info_relation: testing.Relation,
+    oauth_relation: testing.Relation,
+    listener_info_relation: testing.Relation,
+) -> None:
+    """Test newly elected leader publishes grpc_url on existing relation."""
+    state = create_state(relations=[authz_info_relation, oauth_relation, listener_info_relation])
+    out = ctx.run(ctx.on.leader_elected(), state)
+
+    rel = out.get_relation(listener_info_relation.id)
+    assert rel.local_app_data == {"grpc_url": f"{APP_NAME}.{MODEL_NAME}.svc:{GRPC_PORT}"}
+
+
+def test_listener_info_cleared_on_oauth_relation_broken(
+    ctx: testing.Context,
+    authz_info_relation: testing.Relation,
+    oauth_relation: testing.Relation,
+    listener_info_relation: testing.Relation,
+) -> None:
+    """Test breaking oauth relation clears published grpc_url and stops workload."""
+    state = create_state(
+        relations=[authz_info_relation, oauth_relation, listener_info_relation],
+    )
+    planned_state = ctx.run(ctx.on.config_changed(), state)
+    assert planned_state.get_relation(listener_info_relation.id).local_app_data == {
+        "grpc_url": f"{APP_NAME}.{MODEL_NAME}.svc:{GRPC_PORT}"
+    }
+    assert (
+        planned_state.get_container(CONTAINER_NAME).service_statuses[PEBBLE_SERVICE_NAME]
+        == pebble.ServiceStatus.ACTIVE
+    )
+
+    out = ctx.run(
+        ctx.on.relation_broken(planned_state.get_relation(oauth_relation.id)),
+        planned_state,
+    )
+
+    assert out.get_relation(listener_info_relation.id).local_app_data == {}
+    assert (
+        out.get_container(CONTAINER_NAME).service_statuses[PEBBLE_SERVICE_NAME]
+        == pebble.ServiceStatus.INACTIVE
+    )
+
+
+def test_listener_info_cleared_on_info_relation_broken(
+    ctx: testing.Context,
+    authz_info_relation: testing.Relation,
+    oauth_relation: testing.Relation,
+) -> None:
+    """Test breaking authorization-service-info clears published grpc_url."""
+    listener_info_rel = testing.Relation(
+        endpoint=AUTHORIZATION_SERVICE_LISTENER_INFO_INTEGRATION_NAME,
+        interface="authorization_service_listener_info",
+        remote_app_name="tenant-service",
+        local_app_data={"grpc_url": f"{APP_NAME}.{MODEL_NAME}.svc:{GRPC_PORT}"},
+    )
+    state = create_state(relations=[authz_info_relation, oauth_relation, listener_info_rel])
+    out = ctx.run(ctx.on.relation_broken(authz_info_relation), state)
+
+    rel = out.get_relation(listener_info_rel.id)
+    assert rel.local_app_data == {}
+
+
+def test_listener_info_not_cleared_by_non_leader_on_relation_broken(
+    ctx: testing.Context,
+    authz_info_relation: testing.Relation,
+    oauth_relation: testing.Relation,
+) -> None:
+    """Test non-leader unit does not clear listener-info databag when prerequisite breaks."""
+    listener_info_rel = testing.Relation(
+        endpoint=AUTHORIZATION_SERVICE_LISTENER_INFO_INTEGRATION_NAME,
+        interface="authorization_service_listener_info",
+        remote_app_name="tenant-service",
+        local_app_data={"grpc_url": f"{APP_NAME}.{MODEL_NAME}.svc:{GRPC_PORT}"},
+    )
+    state = create_state(
+        leader=False,
+        relations=[authz_info_relation, oauth_relation, listener_info_rel],
+    )
+    out = ctx.run(ctx.on.relation_broken(oauth_relation), state)
+
+    rel = out.get_relation(listener_info_rel.id)
+    assert rel.local_app_data == {"grpc_url": f"{APP_NAME}.{MODEL_NAME}.svc:{GRPC_PORT}"}
+
+
+def test_listener_info_preserved_on_holistic_early_return(
+    ctx: testing.Context,
+    authz_info_relation: testing.Relation,
+    oauth_relation: testing.Relation,
+) -> None:
+    """Test previously published grpc_url survives a transient early return in holistic handler."""
+    listener_info_rel = testing.Relation(
+        endpoint=AUTHORIZATION_SERVICE_LISTENER_INFO_INTEGRATION_NAME,
+        interface="authorization_service_listener_info",
+        remote_app_name="tenant-service",
+        local_app_data={"grpc_url": f"{APP_NAME}.{MODEL_NAME}.svc:{GRPC_PORT}"},
+    )
+    state = create_state(
+        can_connect=False,
+        relations=[authz_info_relation, oauth_relation, listener_info_rel],
+    )
+    out = ctx.run(ctx.on.update_status(), state)
+
+    rel = out.get_relation(listener_info_rel.id)
+    assert rel.local_app_data == {"grpc_url": f"{APP_NAME}.{MODEL_NAME}.svc:{GRPC_PORT}"}

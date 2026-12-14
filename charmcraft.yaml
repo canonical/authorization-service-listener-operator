@@ -48,6 +48,12 @@ requires:
     optional: true
 
 provides:
+  authorization-service-listener-info:
+    interface: authorization_service_listener_info
+    optional: true
+    description: |
+      Provides the authorization-service-listener gRPC URL to related applications
+      and defines the RequirerData(client_id) contract.
   metrics-endpoint:
     interface: prometheus_scrape
     optional: true

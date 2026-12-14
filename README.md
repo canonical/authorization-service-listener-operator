@@ -69,6 +69,7 @@ juju integrate authorization-service-listener:receive-ca-cert self-signed-certif
 ### Optional Relations
 
 - **`receive-ca-cert`** (`certificate_transfer`): Receives trusted CA certificates (e.g. from `self-signed-certificates`) and writes `/etc/ssl/certs/charm-receive-ca.pem` in the listener container so HTTPS JWKS verification succeeds with private CAs.
+- **`authorization-service-listener-info`** (`authorization_service_listener_info`): Advertises the listener's cluster-local gRPC endpoint (`<app>.<model>.svc:9091`) to standalone publisher charms (e.g. `tenant-service`) and defines the `RequirerData(client_id)` contract.
 - **`kafka`** (`kafka_client`): Reserved for future `platform` ingestion mode support. Not required in `standalone` mode.
 - **`metrics-endpoint`** (`prometheus_scrape`): Exposes Prometheus metrics on port `9100` (`/metrics`).
 - **`grafana-dashboard`** (`grafana_dashboard`): Provides pre-configured Grafana dashboards to COS.

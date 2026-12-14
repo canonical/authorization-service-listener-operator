@@ -8,9 +8,10 @@ import logging
 from functools import cached_property
 
 import ops
+from authorization_service_listener_info import AuthorizationServiceListenerInfoProvider
 from authorization_service_operator_shared.cli import CommandLine
 from authorization_service_operator_shared.configs import CharmConfig
-from authorization_service_operator_shared.constants import PEBBLE_SERVICE_NAME
+from authorization_service_operator_shared.constants import GRPC_PORT, PEBBLE_SERVICE_NAME
 from authorization_service_operator_shared.database import DatabaseConfig
 from authorization_service_operator_shared.exceptions import WorkloadError
 from authorization_service_operator_shared.info import AuthorizationServiceInfoRequirer
@@ -37,6 +38,7 @@ from ops.pebble import Layer
 
 from constants import (
     AUTHORIZATION_SERVICE_INFO_INTEGRATION_NAME,
+    AUTHORIZATION_SERVICE_LISTENER_INFO_INTEGRATION_NAME,
     CERTIFICATE_TRANSFER_INTEGRATION_NAME,
     CHARM_CERTIFICATES_FILE,
     CONTAINER_NAME,
@@ -90,6 +92,10 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
             self,
             relation_name=AUTHORIZATION_SERVICE_INFO_INTEGRATION_NAME,
         )
+        self.authz_listener_info_provider = AuthorizationServiceListenerInfoProvider(
+            self,
+            relation_name=AUTHORIZATION_SERVICE_LISTENER_INFO_INTEGRATION_NAME,
+        )
         self._oauth = OAuthIntegration(
             self,
             relation_name=OAUTH_INTEGRATION_NAME,
@@ -122,6 +128,7 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
         # Register event observers
         self.framework.observe(self.on.collect_unit_status, self._on_collect_status)
         self.framework.observe(self.on.config_changed, self._on_holistic_handler)
+        self.framework.observe(self.on.leader_elected, self._on_holistic_handler)
         self.framework.observe(self.on.update_status, self._on_holistic_handler)
         self.framework.observe(self.on.listener_pebble_ready, self._on_pebble_ready)
         self.framework.observe(self.resources_patch.on.patch_failed, self._on_holistic_handler)
@@ -133,6 +140,10 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
         self.framework.observe(
             self.authz_info.on.authorization_service_info_broken,
             self._on_info_relation_broken,
+        )
+        self.framework.observe(
+            self.authz_listener_info_provider.on.ready,
+            self._on_holistic_handler,
         )
 
         self.framework.observe(
@@ -219,6 +230,19 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
     def _is_kafka_ready(self) -> bool:
         """True if Kafka bootstrap server details are available."""
         return self._kafka_handler.is_ready()
+
+    @property
+    def _grpc_url(self) -> str:
+        """The cluster-local gRPC address (host:port) for authorization-service-listener."""
+        return f"{self.app.name}.{self.model.name}.svc:{GRPC_PORT}"
+
+    def _publish_listener_info(self) -> None:
+        """Publish the listener gRPC URL to listener-info requirers."""
+        self.authz_listener_info_provider.update_relations_app_data(grpc_url=self._grpc_url)
+
+    def _clear_listener_info(self) -> None:
+        """Clear published listener info from all active relation databags."""
+        self.authz_listener_info_provider.clear_relations_app_data()
 
     @property
     def _pebble_layer(self) -> Layer:
@@ -311,6 +335,7 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
         # system cert pool once via sync.Once on the first TLS dial; pushing or removing
         # /etc/ssl/certs/charm-receive-ca.pem in the container is not picked up without a restart.
         self._pebble_service.plan(self._pebble_layer, force_restart=self._tls_cert_changed)
+        self._publish_listener_info()
 
     def _ensure_tls(self) -> bool:
         """Synchronize transferred CA certificates into the workload container."""
@@ -340,6 +365,7 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
 
     def _on_info_relation_broken(self, _event: ops.EventBase) -> None:
         """Handle authorization-service-info relation broken — stop listener workload."""
+        self._clear_listener_info()
         self._pebble_service.stop()
 
     def _on_invalid_oauth_client_config(self, event: InvalidClientConfigEvent) -> None:
@@ -349,6 +375,7 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
     def _on_oauth_relation_broken(self, _event: ops.RelationBrokenEvent) -> None:
         """Handle OAuth relation broken — stop listener workload."""
         if self._ingestion_mode == STANDALONE_INGESTION_MODE:
+            self._clear_listener_info()
             self._pebble_service.stop()
 
     def _on_kafka_relation_broken(self, event: ops.RelationBrokenEvent) -> None:
