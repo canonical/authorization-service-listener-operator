@@ -1,10 +1,10 @@
-# Spec Delta
+# oauth-integration Specification
 
 ## Purpose
 
 Integrates `authorization-service-listener-operator` with an OAuth2/OIDC provider over the `oauth` Juju relation so the standalone gRPC ingestion server receives `EXTAUTHZ_JWK_SET_URL` from the provider's `jwks_endpoint` to verify incoming service-to-service Bearer JWTs, gates startup on readiness, and stops the workload when the relation is removed.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: OAuth Integration Endpoint
 The charm SHALL require the `oauth` relation (`interface: oauth`, `limit: 1`) when operating in `standalone` ingestion mode and SHALL report `BlockedStatus("Missing required relation: oauth")` when the relation is absent.

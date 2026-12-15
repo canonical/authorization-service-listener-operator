@@ -7,6 +7,7 @@ This capability governs the integration with Apache Kafka via the `kafka` relati
 > **Note on Future Platform Ingestion Mode**: Upstream `authorization-service` PR #117 supports `platform` (Kafka), `standalone` (gRPC), and `hybrid` (Kafka + gRPC) operating modes via `LISTENER_MODE`. When `platform` ingestion mode is introduced in a future charm iteration via the `ingestion_mode` configuration option, the `kafka` relation will be mandatory when `ingestion_mode=platform`.
 
 ## Requirements
+
 ### Requirement: Optional Kafka Integration via data_interfaces v1
 The listener charm SHALL declare the optional `kafka` relation endpoint (`interface: kafka_client`, `optional: true`) in `charmcraft.yaml` and integrate with Apache Kafka via `KafkaRelationHandler` (`ResourceRequirerEventHandler` with `KafkaRequestModel` and `KafkaResponseModel`), requesting default topic `permissions.authorization_service`, `extra_user_roles="producer,consumer"`, and consumer group prefix `authorization-service`.
 
@@ -35,11 +36,9 @@ The listener charm SHALL decouple Kafka topic creation and ACL management from i
 Because the `kafka` relation is optional (`optional: true`), the charm SHALL NOT report `BlockedStatus` when no `kafka` relation is present.
 
 #### Scenario: No Kafka relation present in standalone mode
-- **WHEN** the charm is deployed with `ingestion_mode=standalone`, valid `authorization-service-info` and `sts-info` relations, and no `kafka` relation
+- **WHEN** the charm is deployed with `ingestion_mode=standalone`, valid `authorization-service-info` and `oauth` relations, and no `kafka` relation
 - **THEN** the charm plans and starts the `/usr/bin/app listen` Pebble service with `LISTENER_MODE=standalone`
 - **AND** `_on_collect_status` reports `ActiveStatus()`
-
----
 
 ### Requirement: Kafka Environment Mapping
 When the `kafka` relation is joined and ready, the listener charm SHALL translate Kafka relation data into environment variables via `KafkaRelationHandler`:
@@ -73,4 +72,3 @@ When the optional `kafka` relation is removed, the charm SHALL re-plan the Pebbl
 - **WHEN** the `relation_broken` event fires for the `kafka` relation
 - **THEN** `_on_holistic_handler()` re-plans the Pebble layer without `KAFKA_*` environment variables
 - **AND** `_on_collect_status` continues to report `ActiveStatus()` when standalone prerequisites are satisfied
-
