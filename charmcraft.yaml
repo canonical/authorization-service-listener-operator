@@ -29,12 +29,15 @@ requires:
     interface: authorization_service_info
     limit: 1
     optional: false
-  sts-info:
-    interface: sts_info
+  oauth:
+    interface: oauth
     limit: 1
     optional: false
   kafka:
     interface: kafka_client
+    optional: true
+  receive-ca-cert:
+    interface: certificate_transfer
     optional: true
   logging:
     interface: loki_push_api

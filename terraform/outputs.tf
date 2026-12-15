@@ -20,7 +20,8 @@ output "requires" {
     authorization-service-info = "authorization-service-info"
     kafka                      = "kafka"
     logging                    = "logging"
-    sts-info                   = "sts-info"
+    oauth                      = "oauth"
+    receive-ca-cert            = "receive-ca-cert"
     tracing                    = "tracing"
   }
 }

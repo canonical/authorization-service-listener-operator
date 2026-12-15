@@ -4,6 +4,8 @@
 """Unit tests for Authorization Service Listener Operator."""
 
 import json
+from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 from authorization_service_operator_shared.constants import (
@@ -12,10 +14,17 @@ from authorization_service_operator_shared.constants import (
     PEBBLE_SERVICE_NAME,
 )
 from authorization_service_operator_shared.exceptions import WorkloadError
+from authorization_service_operator_shared.services import PebbleService
 from conftest import CONTAINER_NAME, create_state
 from ops import ActiveStatus, BlockedStatus, WaitingStatus, pebble, testing
+from pytest_mock import MockerFixture
 
-from constants import KAFKA_INTEGRATION_NAME
+from constants import (
+    CERTIFICATE_TRANSFER_INTEGRATION_NAME,
+    CHARM_CERTIFICATES_FILE,
+    KAFKA_INTEGRATION_NAME,
+    OAUTH_INTEGRATION_NAME,
+)
 
 
 def test_cannot_connect_status(ctx: testing.Context) -> None:
@@ -28,11 +37,11 @@ def test_cannot_connect_status(ctx: testing.Context) -> None:
 
 def test_missing_info_relation_status(
     ctx: testing.Context,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
 ) -> None:
     """Test unit status when authorization-service-info relation is missing."""
     state = create_state(
-        relations=[sts_relation],
+        relations=[oauth_relation],
     )
     out = ctx.run(ctx.on.collect_unit_status(), state)
 
@@ -43,7 +52,7 @@ def test_missing_info_relation_status(
 
 def test_waiting_database_credentials_status(
     ctx: testing.Context,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
 ) -> None:
     """Test unit status when database credentials are missing from info relation."""
     empty_info_relation = testing.Relation(
@@ -52,44 +61,205 @@ def test_waiting_database_credentials_status(
         remote_app_name="authorization-service",
         remote_app_data={},
     )
-    state = create_state(relations=[empty_info_relation, sts_relation])
+    state = create_state(relations=[empty_info_relation, oauth_relation])
     out = ctx.run(ctx.on.collect_unit_status(), state)
 
     assert out.unit_status == WaitingStatus("Waiting for database credentials")
 
 
-def test_missing_sts_relation_status(
+def test_missing_oauth_relation_status(
     ctx: testing.Context,
     authz_info_relation: testing.Relation,
 ) -> None:
-    """Test unit status when sts-info relation is missing in standalone mode."""
+    """Test unit status when oauth relation is missing in standalone mode."""
     state = create_state(relations=[authz_info_relation])
     out = ctx.run(ctx.on.collect_unit_status(), state)
 
-    assert out.unit_status == BlockedStatus("Missing required relation: sts-info")
+    assert out.unit_status == BlockedStatus("Missing required relation: oauth")
 
 
-def test_waiting_sts_ready_status(
+def test_waiting_oauth_ready_status(
     ctx: testing.Context,
     authz_info_relation: testing.Relation,
 ) -> None:
-    """Test unit status when sts-info relation is joined but not yet ready."""
-    empty_sts_relation = testing.Relation(
-        endpoint="sts-info",
-        interface="sts_info",
-        remote_app_name="secure-token-service",
+    """Test unit status when oauth relation is joined but not yet ready."""
+    empty_oauth_relation = testing.Relation(
+        endpoint=OAUTH_INTEGRATION_NAME,
+        interface="oauth",
+        remote_app_name="hydra",
         remote_app_data={},
     )
-    state = create_state(relations=[authz_info_relation, empty_sts_relation])
+    state = create_state(relations=[authz_info_relation, empty_oauth_relation])
     out = ctx.run(ctx.on.collect_unit_status(), state)
 
-    assert out.unit_status == WaitingStatus("STS relation is not ready yet")
+    assert out.unit_status == WaitingStatus("OAuth relation is not ready yet")
+
+
+def test_waiting_oauth_invalid_schema_status(
+    ctx: testing.Context,
+    authz_info_relation: testing.Relation,
+) -> None:
+    """Test unit status when oauth databag is missing required schema fields."""
+    partial_oauth_relation = testing.Relation(
+        endpoint=OAUTH_INTEGRATION_NAME,
+        interface="oauth",
+        remote_app_name="hydra",
+        remote_app_data={
+            "client_id": "listener-client-id",
+            "client_secret_id": "secret:oauth-client",
+        },
+    )
+    state = create_state(relations=[authz_info_relation, partial_oauth_relation])
+    out = ctx.run(ctx.on.collect_unit_status(), state)
+
+    assert out.unit_status == WaitingStatus("OAuth relation is not ready yet")
+
+    out_cfg = ctx.run(ctx.on.config_changed(), state)
+    assert PEBBLE_SERVICE_NAME not in out_cfg.get_container(CONTAINER_NAME).plan.services
+
+
+def test_waiting_oauth_secret_missing_status(
+    ctx: testing.Context,
+    authz_info_relation: testing.Relation,
+    oauth_relation: testing.Relation,
+) -> None:
+    """Test unit status when oauth client secret is not accessible yet."""
+    secrets = [
+        testing.Secret(
+            id="secret:123",
+            tracked_content={"db-password": "authz_pass"},
+            latest_content={"db-password": "authz_pass"},
+        ),
+    ]
+    state = create_state(
+        relations=[authz_info_relation, oauth_relation],
+        secrets=secrets,
+    )
+    out = ctx.run(ctx.on.collect_unit_status(), state)
+
+    assert out.unit_status == WaitingStatus("OAuth relation is not ready yet")
+
+
+def test_waiting_oauth_secret_missing_key_status(
+    ctx: testing.Context,
+    authz_info_relation: testing.Relation,
+    oauth_relation: testing.Relation,
+) -> None:
+    """Test unit status when oauth client secret is missing the 'secret' key."""
+    secrets = [
+        testing.Secret(
+            id="secret:123",
+            tracked_content={"db-password": "authz_pass"},
+            latest_content={"db-password": "authz_pass"},
+        ),
+        testing.Secret(
+            id="secret:oauth-client",
+            tracked_content={"wrong-key": "val"},
+            latest_content={"wrong-key": "val"},
+            owner="remote",
+        ),
+    ]
+    state = create_state(
+        relations=[authz_info_relation, oauth_relation],
+        secrets=secrets,
+    )
+    out = ctx.run(ctx.on.collect_unit_status(), state)
+
+    assert out.unit_status == WaitingStatus("OAuth relation is not ready yet")
+
+
+@pytest.mark.parametrize("leader", [True, False])
+def test_oauth_relation_created_publishes_client_config(
+    ctx: testing.Context,
+    authz_info_relation: testing.Relation,
+    leader: bool,
+) -> None:
+    """Test leader publishes client_credentials config without redirect_uri; non-leader does not."""
+    rel = testing.Relation(
+        endpoint=OAUTH_INTEGRATION_NAME,
+        interface="oauth",
+        remote_app_name="hydra",
+    )
+    state = create_state(leader=leader, relations=[authz_info_relation, rel])
+    out = ctx.run(ctx.on.relation_created(rel), state)
+    out_rel = out.get_relation(rel.id)
+
+    if leader:
+        assert json.loads(out_rel.local_app_data["grant_types"]) == ["client_credentials"]
+        assert out_rel.local_app_data["scope"] == "openid"
+        assert "redirect_uri" not in out_rel.local_app_data
+    else:
+        assert out_rel.local_app_data == {}
+
+
+def test_invalid_oauth_client_config_logs_error(
+    ctx: testing.Context,
+    caplog,
+    authz_info_relation: testing.Relation,
+    oauth_relation: testing.Relation,
+) -> None:
+    """Test invalid_client_config event logs the validation error."""
+    state = create_state(relations=[authz_info_relation, oauth_relation])
+    with ctx(ctx.on.config_changed(), state) as manager:
+        manager.charm._oauth.requirer.on.invalid_client_config.emit("bad redirect_uri")
+
+    assert "Invalid OAuth client configuration: bad redirect_uri" in caplog.text
+
+
+def test_oauth_relation_changed_plans_pebble_layer(
+    ctx: testing.Context,
+    authz_info_relation: testing.Relation,
+    oauth_relation: testing.Relation,
+) -> None:
+    """Test oauth relation_changed emits oauth_info_changed and plans the Pebble layer."""
+    state = create_state(relations=[authz_info_relation, oauth_relation])
+    out = ctx.run(ctx.on.relation_changed(oauth_relation), state)
+
+    container = out.get_container(CONTAINER_NAME)
+    assert PEBBLE_SERVICE_NAME in container.plan.services
+    assert (
+        container.plan.services[PEBBLE_SERVICE_NAME].environment["EXTAUTHZ_JWK_SET_URL"]
+        == "https://hydra.internal/.well-known/jwks.json"
+    )
+    assert container.service_statuses[PEBBLE_SERVICE_NAME] == pebble.ServiceStatus.ACTIVE
+
+
+def test_oauth_relation_changed_replans_on_jwks_update(
+    ctx: testing.Context,
+    authz_info_relation: testing.Relation,
+    oauth_relation: testing.Relation,
+) -> None:
+    """Test updating jwks_endpoint on an existing oauth relation replans the Pebble layer."""
+    initial_state = create_state(relations=[authz_info_relation, oauth_relation])
+    planned_state = ctx.run(ctx.on.relation_changed(oauth_relation), initial_state)
+
+    updated_oauth_relation = testing.Relation(
+        id=oauth_relation.id,
+        endpoint=OAUTH_INTEGRATION_NAME,
+        interface="oauth",
+        remote_app_name="hydra",
+        remote_app_data={
+            **oauth_relation.remote_app_data,
+            "jwks_endpoint": "https://hydra-new.internal/.well-known/jwks.json",
+        },
+    )
+    updated_state = create_state(
+        relations=[authz_info_relation, updated_oauth_relation],
+        service_status=dict(planned_state.get_container(CONTAINER_NAME).service_statuses),
+    )
+    out = ctx.run(ctx.on.relation_changed(updated_oauth_relation), updated_state)
+
+    container = out.get_container(CONTAINER_NAME)
+    assert (
+        container.plan.services[PEBBLE_SERVICE_NAME].environment["EXTAUTHZ_JWK_SET_URL"]
+        == "https://hydra-new.internal/.well-known/jwks.json"
+    )
 
 
 def test_waiting_kafka_ready_status(
     ctx: testing.Context,
     authz_info_relation: testing.Relation,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
 ) -> None:
     """Test unit status when kafka relation is joined but not yet ready."""
     empty_kafka_relation = testing.Relation(
@@ -98,7 +268,7 @@ def test_waiting_kafka_ready_status(
         remote_app_name="kafka-k8s",
         remote_app_data={},
     )
-    state = create_state(relations=[authz_info_relation, sts_relation, empty_kafka_relation])
+    state = create_state(relations=[authz_info_relation, oauth_relation, empty_kafka_relation])
     out = ctx.run(ctx.on.collect_unit_status(), state)
 
     assert out.unit_status == WaitingStatus("Kafka relation is not ready yet")
@@ -108,14 +278,14 @@ def test_waiting_server_migration_status(
     ctx: testing.Context,
     mocker,
     authz_info_relation: testing.Relation,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
 ) -> None:
     """Test unit status when server database migration is pending."""
     mocker.patch(
         "authorization_service_operator_shared.cli.CommandLine.migrate_status",
         return_value=True,
     )
-    state = create_state(relations=[authz_info_relation, sts_relation])
+    state = create_state(relations=[authz_info_relation, oauth_relation])
     out = ctx.run(ctx.on.collect_unit_status(), state)
 
     assert out.unit_status == WaitingStatus("Waiting for the server to run migration")
@@ -126,7 +296,7 @@ def test_waiting_server_migration_on_workload_error(
     mocker,
     caplog,
     authz_info_relation: testing.Relation,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
 ) -> None:
     """Test unit status is BlockedStatus and DB password is redacted when migrate_status fails."""
     mocker.patch(
@@ -135,7 +305,7 @@ def test_waiting_server_migration_on_workload_error(
             "Command ['/usr/bin/app', 'migrate', 'status', '--dsn', 'postgres://authz_user:authz_pass@pg.internal:5432/authorization_service'] failed"
         ),
     )
-    state = create_state(relations=[authz_info_relation, sts_relation])
+    state = create_state(relations=[authz_info_relation, oauth_relation])
     out = ctx.run(ctx.on.collect_unit_status(), state)
 
     assert out.unit_status == BlockedStatus("Failed to check database migration status, see logs")
@@ -148,12 +318,12 @@ def test_waiting_server_migration_on_workload_error(
 def test_invalid_log_level_status(
     ctx: testing.Context,
     authz_info_relation: testing.Relation,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
 ) -> None:
     """Test unit status is BlockedStatus when log_level is invalid."""
     state = create_state(
         config={"log_level": "trace"},
-        relations=[authz_info_relation, sts_relation],
+        relations=[authz_info_relation, oauth_relation],
     )
     out = ctx.run(ctx.on.collect_unit_status(), state)
 
@@ -164,12 +334,12 @@ def test_invalid_log_level_status(
 def test_invalid_ingestion_mode_status(
     ctx: testing.Context,
     authz_info_relation: testing.Relation,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
 ) -> None:
     """Test unit status is BlockedStatus when ingestion_mode is not standalone."""
     state = create_state(
         config={"ingestion_mode": "platform"},
-        relations=[authz_info_relation, sts_relation],
+        relations=[authz_info_relation, oauth_relation],
     )
     out = ctx.run(ctx.on.collect_unit_status(), state)
 
@@ -182,14 +352,14 @@ def test_failing_workload_health_check_status(
     ctx: testing.Context,
     mocker,
     authz_info_relation: testing.Relation,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
 ) -> None:
     """Test unit status is BlockedStatus when workload health check is failing."""
     mocker.patch(
         "authorization_service_operator_shared.services.WorkloadService.is_failing",
         return_value=True,
     )
-    state = create_state(relations=[authz_info_relation, sts_relation])
+    state = create_state(relations=[authz_info_relation, oauth_relation])
     out = ctx.run(ctx.on.collect_unit_status(), state)
 
     assert out.unit_status == BlockedStatus(
@@ -200,10 +370,10 @@ def test_failing_workload_health_check_status(
 def test_waiting_for_workload_to_start_status(
     ctx: testing.Context,
     authz_info_relation: testing.Relation,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
 ) -> None:
     """Test unit status is WaitingStatus when prerequisites are met but service is not running."""
-    state = create_state(relations=[authz_info_relation, sts_relation])
+    state = create_state(relations=[authz_info_relation, oauth_relation])
     out = ctx.run(ctx.on.collect_unit_status(), state)
 
     assert out.unit_status == WaitingStatus("Waiting for workload to start")
@@ -212,11 +382,11 @@ def test_waiting_for_workload_to_start_status(
 def test_active_status_without_kafka(
     ctx: testing.Context,
     authz_info_relation: testing.Relation,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
 ) -> None:
     """Test unit status is ActiveStatus() in standalone mode when kafka relation is absent."""
     state = create_state(
-        relations=[authz_info_relation, sts_relation],
+        relations=[authz_info_relation, oauth_relation],
     )
     out_plan = ctx.run(ctx.on.config_changed(), state)
     out_status = ctx.run(ctx.on.collect_unit_status(), out_plan)
@@ -227,11 +397,11 @@ def test_active_status_without_kafka(
 def test_pebble_ready_plans_layer_opens_ports_and_updates_version(
     ctx: testing.Context,
     authz_info_relation: testing.Relation,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
 ) -> None:
     """Test pebble_ready event opens ports, plans layer, and sets workload version."""
     state = create_state(
-        relations=[authz_info_relation, sts_relation],
+        relations=[authz_info_relation, oauth_relation],
     )
     container = state.get_container(CONTAINER_NAME)
     out = ctx.run(ctx.on.pebble_ready(container), state)
@@ -247,12 +417,12 @@ def test_pebble_ready_plans_layer_opens_ports_and_updates_version(
 def test_pebble_layer_environment(
     ctx: testing.Context,
     authz_info_relation: testing.Relation,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
 ) -> None:
     """Test Pebble layer environment variables and health check are correctly injected."""
     state = create_state(
         config={"log_level": "debug"},
-        relations=[authz_info_relation, sts_relation],
+        relations=[authz_info_relation, oauth_relation],
     )
     out = ctx.run(ctx.on.config_changed(), state)
 
@@ -265,9 +435,9 @@ def test_pebble_layer_environment(
     assert "FEDERATED_SERVICES" not in env
     assert "KAFKA_FEDERATED_SERVICES" not in env
     assert "KAFKA_ENABLED" not in env
-    assert env["EXTAUTHZ_JWK_SET_URL"] == "https://sts.internal/.well-known/jwks.json"
-    assert env["STS_ADDRESS"] == "sts.internal:9090"
-    assert env["STS_USE_TLS"] == "true"
+    assert env["EXTAUTHZ_JWK_SET_URL"] == "https://hydra.internal/.well-known/jwks.json"
+    assert "STS_ADDRESS" not in env
+    assert "STS_USE_TLS" not in env
     assert env["POSTGRES_HOST"] == "pg.internal"
     assert env["POSTGRES_PORT"] == "5432"
     assert env["POSTGRES_DB"] == "authorization_service"
@@ -288,14 +458,14 @@ def test_pebble_layer_environment(
 def test_tracing_relation_enables_telemetry(
     ctx: testing.Context,
     authz_info_relation: testing.Relation,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
     tracing_relation: testing.Relation,
     leader: bool,
 ) -> None:
     """Test joining the tracing relation enables telemetry and sets OTLP endpoint."""
     state = create_state(
         leader=leader,
-        relations=[authz_info_relation, sts_relation, tracing_relation],
+        relations=[authz_info_relation, oauth_relation, tracing_relation],
     )
     out = ctx.run(ctx.on.relation_changed(tracing_relation), state)
 
@@ -321,7 +491,7 @@ def test_tracing_relation_enables_telemetry(
 def test_tracing_relation_missing_protocol_on_non_leader(
     ctx: testing.Context,
     authz_info_relation: testing.Relation,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
 ) -> None:
     """Test non-leader unit handles tracing relation without requested protocol gracefully."""
     empty_tracing_relation = testing.Relation(
@@ -332,7 +502,7 @@ def test_tracing_relation_missing_protocol_on_non_leader(
     )
     state = create_state(
         leader=False,
-        relations=[authz_info_relation, sts_relation, empty_tracing_relation],
+        relations=[authz_info_relation, oauth_relation, empty_tracing_relation],
     )
     out = ctx.run(ctx.on.relation_changed(empty_tracing_relation), state)
 
@@ -346,7 +516,7 @@ def test_tracing_relation_missing_protocol_on_non_leader(
 def test_metrics_endpoint_relation_publishes_scrape_jobs_and_alerts(
     ctx: testing.Context,
     authz_info_relation: testing.Relation,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
 ) -> None:
     """Test that metrics-endpoint relation publishes scrape jobs and alert rules."""
     metrics_relation = testing.Relation(
@@ -356,7 +526,7 @@ def test_metrics_endpoint_relation_publishes_scrape_jobs_and_alerts(
     )
     state = create_state(
         leader=True,
-        relations=[authz_info_relation, sts_relation, metrics_relation],
+        relations=[authz_info_relation, oauth_relation, metrics_relation],
     )
     out = ctx.run(ctx.on.relation_joined(metrics_relation), state)
 
@@ -376,7 +546,7 @@ def test_metrics_endpoint_relation_publishes_scrape_jobs_and_alerts(
 def test_logging_relation_configures_log_forwarding(
     ctx: testing.Context,
     authz_info_relation: testing.Relation,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
 ) -> None:
     """Test that logging relation configures Pebble log forwarding and alert rules."""
     logging_relation = testing.Relation(
@@ -389,7 +559,7 @@ def test_logging_relation_configures_log_forwarding(
     )
     state = create_state(
         leader=True,
-        relations=[authz_info_relation, sts_relation, logging_relation],
+        relations=[authz_info_relation, oauth_relation, logging_relation],
     )
     out = ctx.run(ctx.on.relation_changed(logging_relation), state)
 
@@ -410,7 +580,7 @@ def test_logging_relation_configures_log_forwarding(
 def test_grafana_dashboard_relation_wiring(
     ctx: testing.Context,
     authz_info_relation: testing.Relation,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
 ) -> None:
     """Test that grafana-dashboard relation wiring initializes dashboards databag."""
     grafana_relation = testing.Relation(
@@ -420,7 +590,7 @@ def test_grafana_dashboard_relation_wiring(
     )
     state = create_state(
         leader=True,
-        relations=[authz_info_relation, sts_relation, grafana_relation],
+        relations=[authz_info_relation, oauth_relation, grafana_relation],
     )
     out = ctx.run(ctx.on.relation_created(grafana_relation), state)
 
@@ -433,12 +603,12 @@ def test_grafana_dashboard_relation_wiring(
 def test_resource_reqs_from_config(
     ctx: testing.Context,
     authz_info_relation: testing.Relation,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
 ) -> None:
     """Test _resource_reqs_from_config returns adjusted resource requirements."""
     state = create_state(
         config={"cpu": "500m", "memory": "512Mi"},
-        relations=[authz_info_relation, sts_relation],
+        relations=[authz_info_relation, oauth_relation],
     )
     with ctx(ctx.on.config_changed(), state) as manager:
         reqs = manager.charm._resource_reqs_from_config()
@@ -446,14 +616,14 @@ def test_resource_reqs_from_config(
         assert reqs.requests == {"cpu": "100m", "memory": "200Mi"}
 
 
-def test_sts_relation_broken_stops_service(
+def test_oauth_relation_broken_stops_service(
     ctx: testing.Context,
     authz_info_relation: testing.Relation,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
 ) -> None:
-    """Test that breaking the sts-info relation stops the Pebble service."""
+    """Test that breaking the oauth relation stops the Pebble service and blocks the unit."""
     state = create_state(
-        relations=[authz_info_relation, sts_relation],
+        relations=[authz_info_relation, oauth_relation],
     )
     planned_state = ctx.run(ctx.on.config_changed(), state)
     assert (
@@ -461,21 +631,22 @@ def test_sts_relation_broken_stops_service(
         == pebble.ServiceStatus.ACTIVE
     )
 
-    broken_state = ctx.run(ctx.on.relation_broken(sts_relation), planned_state)
+    broken_state = ctx.run(ctx.on.relation_broken(oauth_relation), planned_state)
     assert (
         broken_state.get_container(CONTAINER_NAME).service_statuses[PEBBLE_SERVICE_NAME]
         == pebble.ServiceStatus.INACTIVE
     )
+    assert broken_state.unit_status == BlockedStatus("Missing required relation: oauth")
 
 
 def test_info_relation_broken_stops_service(
     ctx: testing.Context,
     authz_info_relation: testing.Relation,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
 ) -> None:
     """Test that breaking the authorization-service-info relation stops the Pebble service."""
     state = create_state(
-        relations=[authz_info_relation, sts_relation],
+        relations=[authz_info_relation, oauth_relation],
     )
     planned_state = ctx.run(ctx.on.config_changed(), state)
     assert (
@@ -493,12 +664,12 @@ def test_info_relation_broken_stops_service(
 def test_pebble_layer_with_kafka_relation(
     ctx: testing.Context,
     authz_info_relation: testing.Relation,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
     kafka_relation: testing.Relation,
 ) -> None:
     """Test Pebble layer environment variables when optional kafka relation is present."""
     state = create_state(
-        relations=[authz_info_relation, sts_relation, kafka_relation],
+        relations=[authz_info_relation, oauth_relation, kafka_relation],
     )
     out = ctx.run(ctx.on.config_changed(), state)
 
@@ -522,7 +693,7 @@ def test_pebble_layer_with_kafka_relation(
 def test_pebble_layer_with_kafka_tls_enabled(
     ctx: testing.Context,
     authz_info_relation: testing.Relation,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
     kafka_relation: testing.Relation,
 ) -> None:
     """Test Pebble layer environment when Kafka TLS is enabled."""
@@ -544,9 +715,15 @@ def test_pebble_layer_with_kafka_tls_enabled(
             latest_content={"tls": "true", "tls-ca": "cert-data"},
             owner="remote",
         ),
+        testing.Secret(
+            id="secret:oauth-client",
+            tracked_content={"secret": "oauth-client-secret"},
+            latest_content={"secret": "oauth-client-secret"},
+            owner="remote",
+        ),
     ]
     state = create_state(
-        relations=[authz_info_relation, sts_relation, kafka_relation],
+        relations=[authz_info_relation, oauth_relation, kafka_relation],
         secrets=secrets,
     )
     out = ctx.run(ctx.on.config_changed(), state)
@@ -560,7 +737,7 @@ def test_pebble_layer_with_kafka_tls_enabled(
 def test_kafka_relation_created_requests_roles_and_consumer_group(
     ctx: testing.Context,
     authz_info_relation: testing.Relation,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
 ) -> None:
     """Test that new Kafka relation requests producer,consumer roles and consumer group prefix."""
     rel = testing.Relation(
@@ -569,7 +746,7 @@ def test_kafka_relation_created_requests_roles_and_consumer_group(
         remote_app_name="kafka-k8s",
     )
     state = create_state(
-        relations=[authz_info_relation, sts_relation, rel],
+        relations=[authz_info_relation, oauth_relation, rel],
     )
     out = ctx.run(ctx.on.relation_created(rel), state)
     out_rel = out.get_relation(rel.id)
@@ -584,12 +761,12 @@ def test_kafka_relation_created_requests_roles_and_consumer_group(
 def test_kafka_relation_broken_removes_kafka_env_vars_and_stays_active(
     ctx: testing.Context,
     authz_info_relation: testing.Relation,
-    sts_relation: testing.Relation,
+    oauth_relation: testing.Relation,
     kafka_relation: testing.Relation,
 ) -> None:
     """Test that breaking the optional kafka relation removes Kafka env vars and stays active."""
     state = create_state(
-        relations=[authz_info_relation, sts_relation, kafka_relation],
+        relations=[authz_info_relation, oauth_relation, kafka_relation],
     )
     planned_state = ctx.run(ctx.on.config_changed(), state)
     assert (
@@ -606,3 +783,215 @@ def test_kafka_relation_broken_removes_kafka_env_vars_and_stays_active(
 
     status_state = ctx.run(ctx.on.collect_unit_status(), broken_state)
     assert status_state.unit_status == ActiveStatus()
+
+
+@pytest.fixture
+def plan_spy(mocker: MockerFixture) -> MagicMock:
+    """Spy on PebbleService.plan to inspect force_restart calls."""
+    return mocker.spy(PebbleService, "plan")
+
+
+@pytest.mark.parametrize("jwt_flag", ["false", "False"])
+def test_blocked_oauth_jwt_access_token_disabled(
+    ctx: testing.Context,
+    authz_info_relation: testing.Relation,
+    oauth_relation: testing.Relation,
+    jwt_flag: str,
+) -> None:
+    """Test unit blocks when oauth provider explicitly publishes jwt_access_token=false."""
+    non_jwt_oauth = testing.Relation(
+        endpoint=OAUTH_INTEGRATION_NAME,
+        interface="oauth",
+        remote_app_name="hydra",
+        remote_app_data={**oauth_relation.remote_app_data, "jwt_access_token": jwt_flag},
+    )
+    state = create_state(relations=[authz_info_relation, non_jwt_oauth])
+    out = ctx.run(ctx.on.config_changed(), state)
+
+    assert out.unit_status == BlockedStatus("OAuth provider must issue JWT access tokens")
+    assert PEBBLE_SERVICE_NAME not in out.get_container(CONTAINER_NAME).plan.services
+
+
+def test_receive_ca_cert_pushes_file_and_restarts_service(
+    ctx: testing.Context,
+    plan_spy: MagicMock,
+    authz_info_relation: testing.Relation,
+    oauth_relation: testing.Relation,
+) -> None:
+    """Test receive-ca-cert pushes CA file to container and force-restarts Pebble."""
+    cert = "-----BEGIN CERTIFICATE-----\nTESTCA\n-----END CERTIFICATE-----"
+
+    ca_relation = testing.Relation(
+        endpoint=CERTIFICATE_TRANSFER_INTEGRATION_NAME,
+        interface="certificate_transfer",
+        remote_app_name="self-signed-certificates",
+        remote_app_data={"certificates": json.dumps([cert])},
+    )
+    state = create_state(relations=[authz_info_relation, oauth_relation, ca_relation])
+    out = ctx.run(ctx.on.relation_changed(ca_relation), state)
+
+    assert plan_spy.call_args.kwargs["force_restart"] is True
+    container = out.get_container(CONTAINER_NAME)
+    fs = container.get_filesystem(ctx)
+    assert (fs / str(CHARM_CERTIFICATES_FILE).lstrip("/")).read_text() == cert
+
+
+@pytest.mark.parametrize(
+    "raw_ca",
+    [
+        "-----BEGIN CERTIFICATE-----\nV0TESTCA\n-----END CERTIFICATE-----",
+        json.dumps("-----BEGIN CERTIFICATE-----\nV0TESTCA\n-----END CERTIFICATE-----"),
+    ],
+)
+def test_receive_ca_cert_v0_single_unit_pushes_file(
+    ctx: testing.Context,
+    plan_spy: MagicMock,
+    authz_info_relation: testing.Relation,
+    oauth_relation: testing.Relation,
+    raw_ca: str,
+) -> None:
+    """Test single-unit v0 certificate_transfer provider CA is preserved and pushed."""
+    expected_cert = "-----BEGIN CERTIFICATE-----\nV0TESTCA\n-----END CERTIFICATE-----"
+
+    ca_relation = testing.Relation(
+        endpoint=CERTIFICATE_TRANSFER_INTEGRATION_NAME,
+        interface="certificate_transfer",
+        remote_app_name="self-signed-certificates",
+        remote_app_data={},
+        remote_units_data={0: {"ca": raw_ca}},
+    )
+    state = create_state(relations=[authz_info_relation, oauth_relation, ca_relation])
+    out = ctx.run(ctx.on.relation_changed(ca_relation), state)
+
+    assert plan_spy.call_args.kwargs["force_restart"] is True
+    container = out.get_container(CONTAINER_NAME)
+    fs = container.get_filesystem(ctx)
+    assert (fs / str(CHARM_CERTIFICATES_FILE).lstrip("/")).read_text() == expected_cert
+
+
+def test_no_ca_relation_does_not_force_restart(
+    ctx: testing.Context,
+    plan_spy: MagicMock,
+    authz_info_relation: testing.Relation,
+    oauth_relation: testing.Relation,
+) -> None:
+    """Test Pebble plan is called with force_restart=False when no CA relation exists."""
+    state = create_state(relations=[authz_info_relation, oauth_relation])
+    ctx.run(ctx.on.config_changed(), state)
+
+    assert plan_spy.call_args.kwargs["force_restart"] is False
+
+
+def test_receive_ca_cert_unchanged_does_not_force_restart(
+    ctx: testing.Context,
+    plan_spy: MagicMock,
+    tmp_path: Path,
+    authz_info_relation: testing.Relation,
+    oauth_relation: testing.Relation,
+) -> None:
+    """Test Pebble plan is called with force_restart=False when container CA file is unchanged."""
+    cert = "-----BEGIN CERTIFICATE-----\nTESTCA\n-----END CERTIFICATE-----"
+    mounted_ca = tmp_path / "charm-receive-ca.pem"
+    mounted_ca.write_text(cert)
+
+    ca_relation = testing.Relation(
+        endpoint=CERTIFICATE_TRANSFER_INTEGRATION_NAME,
+        interface="certificate_transfer",
+        remote_app_name="self-signed-certificates",
+        remote_app_data={"certificates": json.dumps([cert])},
+    )
+    state = create_state(
+        relations=[authz_info_relation, oauth_relation, ca_relation],
+        mounts={
+            "ca-cert": testing.Mount(location=str(CHARM_CERTIFICATES_FILE), source=mounted_ca)
+        },
+    )
+    ctx.run(ctx.on.update_status(), state)
+
+    assert plan_spy.call_args.kwargs["force_restart"] is False
+
+
+def test_receive_ca_cert_failure_blocks_and_skips_plan(
+    ctx: testing.Context,
+    mocker: MockerFixture,
+    authz_info_relation: testing.Relation,
+    oauth_relation: testing.Relation,
+) -> None:
+    """Test container push failure reports BlockedStatus and skips Pebble planning."""
+    mocker.patch("ops.Container.push", side_effect=OSError("disk full"))
+    ca_relation = testing.Relation(
+        endpoint=CERTIFICATE_TRANSFER_INTEGRATION_NAME,
+        interface="certificate_transfer",
+        remote_app_name="self-signed-certificates",
+        remote_app_data={"certificates": json.dumps(["CERT-1"])},
+    )
+    state = create_state(relations=[authz_info_relation, oauth_relation, ca_relation])
+    out = ctx.run(ctx.on.relation_changed(ca_relation), state)
+
+    assert out.unit_status == BlockedStatus("Failed to update CA certificates, see logs")
+    assert PEBBLE_SERVICE_NAME not in out.get_container(CONTAINER_NAME).plan.services
+
+
+def test_receive_ca_cert_repushes_after_container_restart(
+    ctx: testing.Context,
+    plan_spy: MagicMock,
+    authz_info_relation: testing.Relation,
+    oauth_relation: testing.Relation,
+) -> None:
+    """Test CA file is re-pushed when workload container resets while relation persists."""
+    cert = "-----BEGIN CERTIFICATE-----\nTESTCA\n-----END CERTIFICATE-----"
+
+    ca_relation = testing.Relation(
+        endpoint=CERTIFICATE_TRANSFER_INTEGRATION_NAME,
+        interface="certificate_transfer",
+        remote_app_name="self-signed-certificates",
+        remote_app_data={"certificates": json.dumps([cert])},
+    )
+    state = create_state(relations=[authz_info_relation, oauth_relation, ca_relation])
+    out = ctx.run(ctx.on.pebble_ready(state.get_container(CONTAINER_NAME)), state)
+
+    assert plan_spy.call_args.kwargs["force_restart"] is True
+    container = out.get_container(CONTAINER_NAME)
+    fs = container.get_filesystem(ctx)
+    assert (fs / str(CHARM_CERTIFICATES_FILE).lstrip("/")).read_text() == cert
+
+
+@pytest.mark.parametrize(
+    ("remote_app_data", "remote_units_data"),
+    [
+        ({"certificates": json.dumps(["OLD-CERT"])}, {}),
+        ({}, {0: {"ca": "OLD-CERT"}}),
+    ],
+)
+def test_receive_ca_cert_removed_deletes_file_and_restarts_service(
+    ctx: testing.Context,
+    plan_spy: MagicMock,
+    tmp_path: Path,
+    authz_info_relation: testing.Relation,
+    oauth_relation: testing.Relation,
+    remote_app_data: dict[str, str],
+    remote_units_data: dict[int, dict[str, str]],
+) -> None:
+    """Test breaking receive-ca-cert (v1 and v0) removes container CA file and restarts Pebble."""
+    mounted_ca = tmp_path / "charm-receive-ca.pem"
+    mounted_ca.write_text("OLD-CERT")
+
+    ca_relation = testing.Relation(
+        endpoint=CERTIFICATE_TRANSFER_INTEGRATION_NAME,
+        interface="certificate_transfer",
+        remote_app_name="self-signed-certificates",
+        remote_app_data=remote_app_data,
+        remote_units_data=remote_units_data,
+    )
+    state = create_state(
+        relations=[authz_info_relation, oauth_relation, ca_relation],
+        mounts={
+            "ca-cert": testing.Mount(location=str(CHARM_CERTIFICATES_FILE), source=mounted_ca)
+        },
+    )
+    out = ctx.run(ctx.on.relation_broken(ca_relation), state)
+
+    assert plan_spy.call_args.kwargs["force_restart"] is True
+    container = out.get_container(CONTAINER_NAME)
+    fs = container.get_filesystem(ctx)
+    assert not (fs / str(CHARM_CERTIFICATES_FILE).lstrip("/")).exists()

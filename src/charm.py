@@ -21,8 +21,11 @@ from authorization_service_operator_shared.observability import (
     TracingConfig,
 )
 from authorization_service_operator_shared.services import PebbleService, WorkloadService
-from authorization_service_operator_shared.sts import STSRelationHandler
 from authorization_service_operator_shared.utils import container_connectivity
+from charmlibs.interfaces.oauth import InvalidClientConfigEvent
+from charms.certificate_transfer_interface.v1.certificate_transfer import (
+    CertificateTransferRequires,
+)
 from charms.loki_k8s.v1.loki_push_api import LogForwarder
 from charms.observability_libs.v0.kubernetes_compute_resources_patch import (
     KubernetesComputeResourcesPatch,
@@ -34,17 +37,20 @@ from ops.pebble import Layer
 
 from constants import (
     AUTHORIZATION_SERVICE_INFO_INTEGRATION_NAME,
+    CERTIFICATE_TRANSFER_INTEGRATION_NAME,
+    CHARM_CERTIFICATES_FILE,
     CONTAINER_NAME,
     GRAFANA_INTEGRATION_NAME,
     KAFKA_INTEGRATION_NAME,
     LOGGING_INTEGRATION_NAME,
     METRICS_INTEGRATION_NAME,
+    OAUTH_INTEGRATION_NAME,
     OTEL_SERVICE_NAME,
     STANDALONE_INGESTION_MODE,
-    STS_INFO_INTEGRATION_NAME,
     TRACING_INTEGRATION_NAME,
     VALID_INGESTION_MODES,
 )
+from integrations import OAuthIntegration, TLSCertificates
 
 logger = logging.getLogger(__name__)
 
@@ -56,17 +62,17 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
         """Initialize the listener charm."""
         super().__init__(framework)
 
-        container = self.unit.get_container(CONTAINER_NAME)
-        self._cli = CommandLine(container)
+        self._container = self.unit.get_container(CONTAINER_NAME)
+        self._cli = CommandLine(self._container)
         self._pebble_service = PebbleService(
-            container,
+            self._container,
             service_name=PEBBLE_SERVICE_NAME,
             command="/usr/bin/app listen",
         )
         self._workload_service = WorkloadService(
             self.unit,
             self._cli,
-            container,
+            self._container,
             service_name=PEBBLE_SERVICE_NAME,
         )
 
@@ -84,9 +90,13 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
             self,
             relation_name=AUTHORIZATION_SERVICE_INFO_INTEGRATION_NAME,
         )
-        self._sts = STSRelationHandler(
+        self._oauth = OAuthIntegration(
             self,
-            relation_name=STS_INFO_INTEGRATION_NAME,
+            relation_name=OAUTH_INTEGRATION_NAME,
+        )
+        self._certificate_transfer = CertificateTransferRequires(
+            self,
+            relationship_name=CERTIFICATE_TRANSFER_INTEGRATION_NAME,
         )
         self._kafka_handler = KafkaRelationHandler(
             self,
@@ -94,6 +104,8 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
             consumer_group="authorization-service",
         )
         self._kafka_relation_breaking = False
+        self._tls_cert_changed = False
+        self._tls_sync_error = False
         self.metrics_handler = MetricsRelationHandler(
             self,
             relation_name=METRICS_INTEGRATION_NAME,
@@ -124,12 +136,24 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
         )
 
         self.framework.observe(
-            self._sts.requirer.on.sts_info_relation_updated,
+            self._oauth.requirer.on.oauth_info_changed,
             self._on_holistic_handler,
         )
         self.framework.observe(
-            self._sts.requirer.on.sts_info_relation_broken,
-            self._on_sts_relation_broken,
+            self._oauth.requirer.on.invalid_client_config,
+            self._on_invalid_oauth_client_config,
+        )
+        self.framework.observe(
+            self.on[OAUTH_INTEGRATION_NAME].relation_broken,
+            self._on_oauth_relation_broken,
+        )
+        self.framework.observe(
+            self._certificate_transfer.on.certificate_set_updated,
+            self._on_holistic_handler,
+        )
+        self.framework.observe(
+            self._certificate_transfer.on.certificates_removed,
+            self._on_holistic_handler,
         )
 
         self.framework.observe(
@@ -187,9 +211,9 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
         return self._database_config.is_ready
 
     @property
-    def _is_sts_ready(self) -> bool:
-        """True if STS relation details (including JWKS URL) are available."""
-        return self._sts.is_ready()
+    def _is_oauth_ready(self) -> bool:
+        """True if OAuth relation details (including JWKS endpoint) are available."""
+        return self._oauth.is_ready()
 
     @property
     def _is_kafka_ready(self) -> bool:
@@ -209,7 +233,7 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
                 "OTEL_SERVICE_NAME": OTEL_SERVICE_NAME,
             },
             self._database_config,
-            self._sts,
+            self._oauth,
             self._kafka_handler if self._is_kafka_relation_present else {},
             self.metrics_handler,
             TracingConfig.load(self._tracing, service_name=OTEL_SERVICE_NAME),
@@ -221,9 +245,9 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
         return bool(self.model.relations.get(AUTHORIZATION_SERVICE_INFO_INTEGRATION_NAME))
 
     @property
-    def _is_sts_relation_present(self) -> bool:
-        """True if sts-info relation exists."""
-        return bool(self.model.relations.get(STS_INFO_INTEGRATION_NAME))
+    def _is_oauth_relation_present(self) -> bool:
+        """True if oauth relation exists."""
+        return bool(self.model.relations.get(OAUTH_INTEGRATION_NAME))
 
     @property
     def _is_kafka_relation_present(self) -> bool:
@@ -272,7 +296,7 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
             or not self._is_database_ready
             or (
                 self._ingestion_mode == STANDALONE_INGESTION_MODE
-                and (not self._is_sts_relation_present or not self._is_sts_ready)
+                and (not self._is_oauth_relation_present or not self._is_oauth_ready)
             )
             or (self._is_kafka_relation_present and not self._is_kafka_ready)
             or is_pending
@@ -280,14 +304,50 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
         ):
             return
 
-        self._pebble_service.plan(self._pebble_layer)
+        if not self._ensure_tls():
+            return
+
+        # force_restart=True when the CA bundle changed: Go's crypto/x509 loads the
+        # system cert pool once via sync.Once on the first TLS dial; pushing or removing
+        # /etc/ssl/certs/charm-receive-ca.pem in the container is not picked up without a restart.
+        self._pebble_service.plan(self._pebble_layer, force_restart=self._tls_cert_changed)
+
+    def _ensure_tls(self) -> bool:
+        """Synchronize transferred CA certificates into the workload container."""
+        self._tls_cert_changed = False
+        self._tls_sync_error = False
+
+        certificates = TLSCertificates.load(self._certificate_transfer).ca_bundle
+
+        try:
+            exists = self._container.exists(CHARM_CERTIFICATES_FILE)
+            if not certificates:
+                if exists:
+                    self._container.remove_path(CHARM_CERTIFICATES_FILE)
+                    self._tls_cert_changed = True
+                return True
+
+            current = self._container.pull(CHARM_CERTIFICATES_FILE).read() if exists else ""
+            if current != certificates:
+                self._container.push(CHARM_CERTIFICATES_FILE, certificates, make_dirs=True)
+                self._tls_cert_changed = True
+        except (ops.pebble.Error, OSError):
+            logger.exception("Failed to update CA certificates")
+            self._tls_sync_error = True
+            return False
+
+        return True
 
     def _on_info_relation_broken(self, _event: ops.EventBase) -> None:
         """Handle authorization-service-info relation broken — stop listener workload."""
         self._pebble_service.stop()
 
-    def _on_sts_relation_broken(self, _event: ops.EventBase) -> None:
-        """Handle STS relation broken — stop listener workload."""
+    def _on_invalid_oauth_client_config(self, event: InvalidClientConfigEvent) -> None:
+        """Log invalid OAuth client configuration errors."""
+        logger.error("Invalid OAuth client configuration: %s", event.error)
+
+    def _on_oauth_relation_broken(self, _event: ops.RelationBrokenEvent) -> None:
+        """Handle OAuth relation broken — stop listener workload."""
         if self._ingestion_mode == STANDALONE_INGESTION_MODE:
             self._pebble_service.stop()
 
@@ -319,10 +379,12 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
         if not self._is_database_ready:
             return ops.WaitingStatus("Waiting for database credentials")
         if self._ingestion_mode == STANDALONE_INGESTION_MODE:
-            if not self._is_sts_relation_present:
-                return ops.BlockedStatus(f"Missing required relation: {STS_INFO_INTEGRATION_NAME}")
-            if not self._is_sts_ready:
-                return ops.WaitingStatus("STS relation is not ready yet")
+            if not self._is_oauth_relation_present:
+                return ops.BlockedStatus(f"Missing required relation: {OAUTH_INTEGRATION_NAME}")
+            if self._oauth.is_jwt_access_token_disabled():
+                return ops.BlockedStatus("OAuth provider must issue JWT access tokens")
+            if not self._is_oauth_ready:
+                return ops.WaitingStatus("OAuth relation is not ready yet")
         if self._is_kafka_relation_present and not self._is_kafka_ready:
             return ops.WaitingStatus("Kafka relation is not ready yet")
         return None
@@ -334,6 +396,12 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
             return ops.BlockedStatus("Failed to check database migration status, see logs")
         if is_pending:
             return ops.WaitingStatus("Waiting for the server to run migration")
+        return None
+
+    def _get_tls_status(self) -> ops.StatusBase | None:
+        """Return status for CA certificate synchronization errors."""
+        if self._tls_sync_error:
+            return ops.BlockedStatus("Failed to update CA certificates, see logs")
         return None
 
     def _get_workload_status(self) -> ops.StatusBase | None:
@@ -352,6 +420,7 @@ class AuthorizationServiceListenerCharm(ops.CharmBase):
             self._get_config_status,
             self._get_prerequisite_status,
             self._get_migration_status,
+            self._get_tls_status,
             self._get_workload_status,
         ):
             if status := status_getter():
