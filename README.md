@@ -7,7 +7,7 @@ A Juju Charmed Operator for the Canonical Authorization Service Listener on Kube
 The Authorization Service Listener manages permission-update event ingestion and state synchronization in PostgreSQL for the Charmed Authorization Service.
 
 The charm currently operates in **`standalone` mode** (`ingestion_mode=standalone`), running the listener workload (`/usr/bin/app listen`) with:
-- A gRPC ingestion server (`GRPC_PORT=9091`) exposing `PermissionIngestionService/IngestPermissionUpdate`, authenticated via Bearer JWTs verified against the Secure Token Service (STS) JWKS endpoint (`EXTAUTHZ_JWK_SET_URL`).
+- A gRPC ingestion server (`GRPC_PORT=9091`) exposing `PermissionIngestionService/IngestPermissionUpdate`, authenticated via Bearer JWTs verified against the OAuth2/OIDC provider's JWKS endpoint (`EXTAUTHZ_JWK_SET_URL`).
 - An HTTP health check server (`HTTP_PORT=8070`, `GET /healthz`) and Prometheus metrics endpoint (`METRICS_PORT=9100`, `GET /metrics`).
 - Direct state persistence to the shared PostgreSQL database (without requiring OpenFGA or a Kafka broker).
 
@@ -23,12 +23,14 @@ This charm does not connect to PostgreSQL directly; instead, it receives databas
 - Deployed instances of:
   - `postgresql-k8s`
   - `openfga-k8s`
-  - `secure-token-service` (providing `sts_info`)
+  - An OAuth2/OIDC provider implementing the `oauth` interface (e.g. `hydra` with `jwt_access_tokens=true` — its default — or `authentik-server`)
   - `authorization-service` (the server charm)
+
+> **Note on HTTPS JWKS with private CAs**: When the `oauth` provider's `jwks_endpoint` uses an internal or self-signed CA, integrate `authorization-service-listener:receive-ca-cert` with the CA provider (e.g. `self-signed-certificates:send-ca-cert`) so the listener container trusts the CA bundle.
 
 ### Deployment
 
-Deploy the listener charm and integrate it with the Authorization Service server and Secure Token Service:
+Deploy the listener charm and integrate it with the Authorization Service server and OAuth2 provider:
 
 ```bash
 # Deploy the listener charm
@@ -37,8 +39,11 @@ juju deploy authorization-service-listener --trust
 # Integrate with the Authorization Service server (provides DB credentials & migration state)
 juju integrate authorization-service-listener:authorization-service-info authorization-service:authorization-service-info
 
-# Integrate with Secure Token Service (provides JWKS endpoint for standalone gRPC ingestion)
-juju integrate authorization-service-listener:sts-info secure-token-service:sts-info
+# Integrate with an OAuth2 provider such as Hydra (provides JWKS endpoint for standalone gRPC ingestion)
+juju integrate authorization-service-listener:oauth hydra:oauth
+
+# Optional: if the OAuth2 provider uses a private/self-signed CA
+juju integrate authorization-service-listener:receive-ca-cert self-signed-certificates:send-ca-cert
 ```
 
 ### Configuration
@@ -59,10 +64,11 @@ juju integrate authorization-service-listener:sts-info secure-token-service:sts-
 ### Required Relations
 
 - **`authorization-service-info`** (`authorization_service_info`): Receives PostgreSQL connection details (including Juju secret credentials) and verifies that database migrations have been executed by the server charm.
-- **`sts-info`** (`sts_info`): Receives the Secure Token Service JWKS URL (`EXTAUTHZ_JWK_SET_URL`), gRPC address, and TLS configuration required in `standalone` ingestion mode.
+- **`oauth`** (`oauth`): Receives the OAuth2/OIDC provider's JWKS URL (`EXTAUTHZ_JWK_SET_URL`) required in `standalone` ingestion mode. Requires the provider to issue JWT access tokens (e.g. `jwt_access_tokens=true` on `hydra`).
 
 ### Optional Relations
 
+- **`receive-ca-cert`** (`certificate_transfer`): Receives trusted CA certificates (e.g. from `self-signed-certificates`) and writes `/etc/ssl/certs/charm-receive-ca.pem` in the listener container so HTTPS JWKS verification succeeds with private CAs.
 - **`kafka`** (`kafka_client`): Reserved for future `platform` ingestion mode support. Not required in `standalone` mode.
 - **`metrics-endpoint`** (`prometheus_scrape`): Exposes Prometheus metrics on port `9100` (`/metrics`).
 - **`grafana-dashboard`** (`grafana_dashboard`): Provides pre-configured Grafana dashboards to COS.

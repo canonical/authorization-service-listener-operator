@@ -16,7 +16,7 @@ from constants import (
     AUTHORIZATION_SERVICE_INFO_INTEGRATION_NAME,
     CONTAINER_NAME,
     KAFKA_INTEGRATION_NAME,
-    STS_INFO_INTEGRATION_NAME,
+    OAUTH_INTEGRATION_NAME,
     TRACING_INTEGRATION_NAME,
 )
 
@@ -67,6 +67,7 @@ def create_state(
     secrets: list[testing.Secret] | None = None,
     extra_execs: list[testing.Exec] | None = None,
     service_status: dict[str, ops.pebble.ServiceStatus] | None = None,
+    mounts: dict[str, testing.Mount] | None = None,
 ) -> testing.State:
     """Build a testing.State with sensible defaults."""
     default_execs: list[testing.Exec] = []
@@ -83,6 +84,7 @@ def create_state(
         can_connect=can_connect,
         execs=set(default_execs),
         service_statuses=service_status or {},
+        mounts=mounts or {},
     )
 
     default_secrets = [
@@ -101,6 +103,12 @@ def create_state(
             id="secret:kafka-tls",
             tracked_content={"tls": "false"},
             latest_content={"tls": "false"},
+            owner="remote",
+        ),
+        testing.Secret(
+            id="secret:oauth-client",
+            tracked_content={"secret": "oauth-client-secret"},
+            latest_content={"secret": "oauth-client-secret"},
             owner="remote",
         ),
     ]
@@ -135,17 +143,22 @@ def authz_info_relation() -> testing.Relation:
 
 
 @pytest.fixture
-def sts_relation() -> testing.Relation:
-    """Provide a matching sts-info relation."""
+def oauth_relation() -> testing.Relation:
+    """Provide a matching oauth relation."""
     return testing.Relation(
-        endpoint=STS_INFO_INTEGRATION_NAME,
-        interface="sts_info",
-        remote_app_name="secure-token-service",
+        endpoint=OAUTH_INTEGRATION_NAME,
+        interface="oauth",
+        remote_app_name="hydra",
         remote_app_data={
-            "http_address": "http://sts.internal:8080",
-            "grpc_address": "sts.internal:9090",
-            "jwks_url": "https://sts.internal/.well-known/jwks.json",
-            "tls_enabled": "true",
+            "issuer_url": "https://hydra.internal",
+            "authorization_endpoint": "https://hydra.internal/oauth2/auth",
+            "token_endpoint": "https://hydra.internal/oauth2/token",
+            "introspection_endpoint": "https://hydra.internal/admin/oauth2/introspect",
+            "userinfo_endpoint": "https://hydra.internal/userinfo",
+            "jwks_endpoint": "https://hydra.internal/.well-known/jwks.json",
+            "scope": "openid",
+            "client_id": "listener-client-id",
+            "client_secret_id": "secret:oauth-client",
         },
     )
 
