@@ -14,6 +14,7 @@ from pytest_mock import MockerFixture
 from charm import AuthorizationServiceListenerCharm
 from constants import (
     AUTHORIZATION_SERVICE_INFO_INTEGRATION_NAME,
+    AUTHORIZATION_SERVICE_LISTENER_INFO_INTEGRATION_NAME,
     CONTAINER_NAME,
     KAFKA_INTEGRATION_NAME,
     OAUTH_INTEGRATION_NAME,
@@ -210,6 +211,16 @@ def tracing_relation() -> testing.Relation:
         remote_app_data={
             "receivers": '[{"protocol": {"name": "otlp_grpc", "type": "grpc"}, "url": "tempo:4317"}]'
         },
+    )
+
+
+@pytest.fixture
+def listener_info_relation() -> testing.Relation:
+    """Provide a matching authorization-service-listener-info relation."""
+    return testing.Relation(
+        endpoint=AUTHORIZATION_SERVICE_LISTENER_INFO_INTEGRATION_NAME,
+        interface="authorization_service_listener_info",
+        remote_app_name="tenant-service",
     )
 
 

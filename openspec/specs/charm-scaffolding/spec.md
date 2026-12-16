@@ -51,6 +51,7 @@ The `charmcraft.yaml` file SHALL explicitly define all integration relation endp
 | `oauth` | requires | `oauth` | `false` | OAuth2/OIDC provider relation supplying `jwks_endpoint` for standalone gRPC JWT verification |
 | `kafka` | requires | `kafka_client` | `true` | Apache Kafka relation reserved for future `platform` ingestion mode |
 | `receive-ca-cert` | requires | `certificate_transfer` | `true` | Receives trusted CA certificates for verifying HTTPS JWKS endpoints with private CAs |
+| `authorization-service-listener-info` | provides | `authorization_service_listener_info` | `true` | Provides the listener gRPC URL and defines the `RequirerData(client_id)` contract |
 | `metrics-endpoint` | provides | `prometheus_scrape` | `true` | Exposes metrics to Prometheus scrape targets |
 | `grafana-dashboard` | provides | `grafana_dashboard` | `true` | Delivers Grafana JSON dashboards |
 | `logging` | requires | `loki_push_api` | `true` | Forwards workload logs to Loki |
@@ -58,4 +59,4 @@ The `charmcraft.yaml` file SHALL explicitly define all integration relation endp
 
 #### Scenario: Metadata defines relations
 - **WHEN** Juju inspects the charm's compiled metadata
-- **THEN** it registers `authorization-service-info` and `oauth` as required relations, and `kafka`, `receive-ca-cert`, `logging`, `tracing`, `metrics-endpoint`, and `grafana-dashboard` as optional endpoints
+- **THEN** it registers `authorization-service-info` and `oauth` as required relations, and `authorization-service-listener-info`, `kafka`, `receive-ca-cert`, `logging`, `tracing`, `metrics-endpoint`, and `grafana-dashboard` as optional endpoints

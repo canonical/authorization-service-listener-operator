@@ -9,6 +9,7 @@ CONTAINER_NAME = "listener"
 OTEL_SERVICE_NAME = "authorization-service-listener"
 
 AUTHORIZATION_SERVICE_INFO_INTEGRATION_NAME = "authorization-service-info"
+AUTHORIZATION_SERVICE_LISTENER_INFO_INTEGRATION_NAME = "authorization-service-listener-info"
 KAFKA_INTEGRATION_NAME = "kafka"
 OAUTH_INTEGRATION_NAME = "oauth"
 CERTIFICATE_TRANSFER_INTEGRATION_NAME = "receive-ca-cert"

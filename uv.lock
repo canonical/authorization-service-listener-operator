@@ -39,10 +39,26 @@ wheels = [
 ]
 
 [[package]]
+name = "authorization-service-listener-info"
+version = "0.1.0"
+source = { directory = "interfaces/authorization_service_listener_info" }
+dependencies = [
+    { name = "ops" },
+    { name = "pydantic" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "ops", specifier = ">=2.10.0" },
+    { name = "pydantic", specifier = "~=2.0" },
+]
+
+[[package]]
 name = "authorization-service-listener-operator"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "authorization-service-listener-info" },
     { name = "authorization-service-operator-shared" },
     { name = "charmlibs-interfaces-oauth" },
     { name = "cosl" },
@@ -93,6 +109,7 @@ unit = [
 
 [package.metadata]
 requires-dist = [
+    { name = "authorization-service-listener-info", directory = "interfaces/authorization_service_listener_info" },
     { name = "authorization-service-operator-shared", git = "https://github.com/canonical/authorization-service-operator-shared.git?branch=main" },
     { name = "charmlibs-interfaces-oauth", specifier = "~=1.2.0" },
     { name = "cosl", specifier = "~=1.9.1" },
