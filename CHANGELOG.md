@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0](https://github.com/canonical/authorization-service-listener-operator/compare/v0.1.0...v0.2.0) (2026-12-16)
+
+
+### Features
+
+* provide `authorization-service-listener-info` ([#8](https://github.com/canonical/authorization-service-listener-operator/issues/8)) ([2e553c7](https://github.com/canonical/authorization-service-listener-operator/commit/2e553c75c76672c28b086d69984006e6dbc2787a))
+* provide authorization-service-listener-info relation ([ab1b132](https://github.com/canonical/authorization-service-listener-operator/commit/ab1b13220cc982271470fefa4ee5b749fc771800))
+
 ## 0.1.0 (2026-12-16)
 
 
